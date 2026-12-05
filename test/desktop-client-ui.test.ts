@@ -479,4 +479,231 @@ describe('DSH Desktop client slot occupants', () => {
     expect(coordinator.getSnapshot().status).toEqual({ kind: 'ok', text: 'updated:1' })
     await fiber.dispose()
   })
+
+  it('registers the QQ-style screenshot button in conversation.input.left and attaches captured PNG via composer paste', async () => {
+    const source = await readFile(
+      path.join(projectRoot, 'packages', 'dsh-desktop-client-ui', 'client.js'),
+      'utf8'
+    )
+    let definition: {
+      factory: (require: (id: string) => unknown) => {
+        apply: (ctx: unknown) => void
+        attachScreenshotPngToComposer: (anchor: unknown, pngBase64: string, filename: string) => boolean
+      }
+    } | undefined
+    const captureScreenshot = vi.fn(async () => ({
+      ok: true,
+      action: 'attach',
+      pngBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'),
+      width: 100,
+      height: 80,
+      filename: 'screenshot-test.png'
+    }))
+    const editorFocus = vi.fn()
+    const cardFocus = vi.fn()
+    let dispatchedPaste: { clipboardData?: { items: Array<{ getAsFile: () => File }> }; defaultPrevented: boolean } | undefined
+    const fakeCard = {
+      focus: cardFocus,
+      querySelector: (selector: string) => (selector === '[contenteditable="true"]' ? { focus: editorFocus } : null),
+      dispatchEvent: (event: { clipboardData?: { items: Array<{ getAsFile: () => File }> }; defaultPrevented: boolean; preventDefault: () => void }) => {
+        event.preventDefault()
+        dispatchedPaste = event
+        return false
+      }
+    }
+    const document = {
+      getElementById: vi.fn(() => null),
+      createElement: vi.fn(() => ({ id: '', dataset: {}, textContent: '', remove: vi.fn() })),
+      head: { appendChild: vi.fn() },
+      querySelector: (selector: string) => (selector === '[data-composer-card]' ? fakeCard : null)
+    }
+
+    class FakeDataTransfer {
+      private list: File[] = []
+      items = {
+        add: (file: File) => { this.list.push(file) },
+        get length() { return 1 },
+        [Symbol.iterator]: () => this.list.map((file) => ({ kind: 'file', getAsFile: () => file }))[Symbol.iterator]()
+      }
+      get files() { return this.list }
+    }
+    class FakeClipboardEvent {
+      type: string
+      bubbles: boolean
+      cancelable: boolean
+      clipboardData: FakeDataTransfer | undefined
+      defaultPrevented = false
+      constructor(type: string, init?: { bubbles?: boolean; cancelable?: boolean; clipboardData?: FakeDataTransfer }) {
+        this.type = type
+        this.bubbles = Boolean(init?.bubbles)
+        this.cancelable = Boolean(init?.cancelable)
+        this.clipboardData = init?.clipboardData
+      }
+      preventDefault() { this.defaultPrevented = true }
+    }
+
+    vm.runInNewContext(source, {
+      document,
+      File,
+      Uint8Array,
+      DataTransfer: FakeDataTransfer,
+      ClipboardEvent: FakeClipboardEvent,
+      navigator: { language: 'zh-CN' },
+      window: {
+        atob: (value: string) => Buffer.from(value, 'base64').toString('binary'),
+        localStorage: { getItem: () => null, setItem: vi.fn() },
+        dshDesktop: {
+          getRepairDraft: vi.fn(),
+          openRepairAgent: vi.fn(),
+          captureScreenshot
+        },
+        __ModuleLoader__: {
+          load: (value: typeof definition) => {
+            definition = value
+          }
+        }
+      }
+    })
+
+    const createElement = (
+      type: unknown,
+      props: Record<string, unknown> | null,
+      ...children: unknown[]
+    ): { type: unknown; props: Record<string, unknown> } => ({
+      type,
+      props: { ...props, children }
+    })
+    const plugin = definition!.factory((id) => {
+      if (id === 'react') {
+        return {
+          createElement,
+          Fragment: 'Fragment',
+          useEffect: vi.fn(),
+          useRef: (initial: unknown) => ({ current: initial }),
+          useState: (initial: unknown) => [typeof initial === 'function' ? (initial as () => unknown)() : initial, vi.fn()]
+        }
+      }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return { BrandWordmark: vi.fn(), MenuItemButton: vi.fn(), Tooltip: vi.fn() }
+      }
+      throw new Error(`Unexpected client dependency: ${id}`)
+    })
+
+    const registrations: Registration[] = []
+    const shortcutCommands: Array<{ id: string; resolve: () => { status: string; run?: () => void } }> = []
+    let catalogListener: (() => void) | undefined
+    let currentCatalog = [{ id: 'screenshot.capture', keys: ['Ctrl', '+', 'Shift', '+', 'S'], aria: 'Control+Shift+S' }]
+    let globalTrigger: (() => void) | undefined
+    const dshDesktopMock = {
+      getRepairDraft: vi.fn(),
+      openRepairAgent: vi.fn(),
+      captureScreenshot,
+      onScreenshotShortcut: (listener: () => void) => {
+        globalTrigger = listener
+        return () => { globalTrigger = undefined }
+      }
+    }
+    // Re-bind global bridge with onScreenshotShortcut for this test
+    vm.runInNewContext(source, {
+      document,
+      File,
+      Uint8Array,
+      DataTransfer: FakeDataTransfer,
+      ClipboardEvent: FakeClipboardEvent,
+      navigator: { language: 'zh-CN' },
+      window: {
+        atob: (value: string) => Buffer.from(value, 'base64').toString('binary'),
+        localStorage: { getItem: () => null, setItem: vi.fn() },
+        dshDesktop: dshDesktopMock,
+        __ModuleLoader__: {
+          load: (value: typeof definition) => {
+            definition = value
+          }
+        }
+      }
+    })
+    const pluginWithShortcuts = definition!.factory((id) => {
+      if (id === 'react') {
+        return {
+          createElement,
+          Fragment: 'Fragment',
+          useEffect: vi.fn(),
+          useRef: (initial: unknown) => ({ current: initial }),
+          useState: (initial: unknown) => [typeof initial === 'function' ? (initial as () => unknown)() : initial, vi.fn()]
+        }
+      }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return { BrandWordmark: vi.fn(), MenuItemButton: vi.fn(), Tooltip: vi.fn() }
+      }
+      throw new Error(`Unexpected client dependency: ${id}`)
+    })
+
+    const mockShortcuts = {
+      register: (cmd: { id: string; resolve: () => { status: string; run?: () => void } }) => {
+        shortcutCommands.push(cmd)
+        return () => undefined
+      },
+      catalog: {
+        getSnapshot: () => currentCatalog,
+        subscribe: (listener: () => void) => {
+          catalogListener = listener
+          return () => { catalogListener = undefined }
+        }
+      }
+    }
+
+    pluginWithShortcuts.apply({
+      inject: (deps: string[], cb: (scope: { shortcuts: typeof mockShortcuts; effect: (fn: () => unknown) => void }) => void) => {
+        if (deps.includes('shortcuts')) {
+          cb({ shortcuts: mockShortcuts, effect: (setup) => { setup() } })
+        }
+      },
+      slots: {
+        inject: (_name: string, cb: () => unknown) => {
+          const result = cb()
+          if (result && typeof result === 'object' && Symbol.iterator in result) {
+            for (const _entry of result as Iterable<unknown>) void _entry
+          }
+          return result
+        },
+        register: (config: Registration['config'], component: Registration['component']) => {
+          registrations.push({ config, component })
+          return () => undefined
+        }
+      },
+      locale: { register: () => () => undefined, bind: () => (key: string) => key },
+      effect: (setup: () => (() => void) | undefined) => setup()
+    })
+
+    const screenshotReg = registrations.find((entry) => entry.config.id === 'rendcore-screenshot')
+    expect(screenshotReg).toBeDefined()
+    expect(screenshotReg?.config.name).toBe('conversation.input.left')
+    expect(screenshotReg?.config.order).toBe(10)
+    expect(shortcutCommands.map((cmd) => cmd.id)).toContain('screenshot.capture')
+    const { coordinator } = (screenshotReg!.config as unknown as { inject: () => { coordinator: { getSnapshot: () => { shortcutKeys: string[] } } } }).inject()
+    expect(coordinator.getSnapshot().shortcutKeys).toEqual(['Ctrl', '+', 'Shift', '+', 'S'])
+    currentCatalog = [{ id: 'screenshot.capture', keys: ['Alt', '+', 'A'], aria: 'Alt+A' }]
+    catalogListener?.()
+    expect(coordinator.getSnapshot().shortcutKeys).toEqual(['Alt', '+', 'A'])
+    expect(globalTrigger).toBeTypeOf('function')
+    globalTrigger?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(captureScreenshot).toHaveBeenCalledWith({ mode: 'region', hideWindow: true })
+
+    const anchor = { closest: (selector: string) => (selector === '[data-composer-card]' ? fakeCard : null) }
+    const attached = pluginWithShortcuts.attachScreenshotPngToComposer(
+      anchor,
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64'),
+      'screenshot-test.png'
+    )
+    expect(attached).toBe(true)
+    expect(cardFocus).toHaveBeenCalledOnce()
+    expect(editorFocus).toHaveBeenCalledOnce()
+    expect(dispatchedPaste?.defaultPrevented).toBe(true)
+    const pastedFiles = [...(dispatchedPaste?.clipboardData?.items ?? [])].map((item) => item.getAsFile())
+    expect(pastedFiles).toHaveLength(1)
+    expect(pastedFiles[0]?.name).toBe('screenshot-test.png')
+    expect(pastedFiles[0]?.type).toBe('image/png')
+  })
 })

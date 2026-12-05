@@ -1,6 +1,6 @@
 {
   "name": "rendcore-harness",
-  "version": "0.1.39",
+  "version": "0.1.40",
   "description": "A cross-platform desktop shell for RendCore Harness.",
   "private": true,
   "type": "module",
@@ -473,6 +473,10 @@
       {
         "from": "build/safe-mode.html",
         "to": "safe-mode.html"
+      },
+      {
+        "from": "build/screenshot-overlay.html",
+        "to": "screenshot-overlay.html"
       },
       {
         "from": "build/community-wechat-qr.png",

@@ -390,6 +390,446 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const SCREENSHOT_NS = 'dsh-desktop-rendcore-screenshot'
+    const SCREENSHOT_COMMAND_ID = 'screenshot.capture'
+    const SCREENSHOT_HIDE_STORAGE_KEY = 'rendcore.screenshot.hideWindow'
+    const screenshotMessages = {
+      zh: {
+        button: '截屏',
+        shortcutLabel: '截屏',
+        more: '截屏选项',
+        region: '区域截屏',
+        fullscreen: '截取全屏',
+        hideWindow: '截屏时隐藏当前窗口',
+        shortcutHint: '快捷键可在「设置 → 通用 → 快捷键」修改',
+        copied: '已复制到剪贴板',
+        attachFailed: '截屏已复制，请直接 Ctrl+V 粘贴',
+        failed: '截屏失败：{error}'
+      },
+      en: {
+        button: 'Screenshot',
+        shortcutLabel: 'Screenshot',
+        more: 'Screenshot options',
+        region: 'Capture region',
+        fullscreen: 'Capture full screen',
+        hideWindow: 'Hide window while capturing',
+        shortcutHint: 'Customize shortcut in Settings → General → Shortcuts',
+        copied: 'Copied to clipboard',
+        attachFailed: 'Copied to clipboard; press Ctrl+V to paste',
+        failed: 'Screenshot failed: {error}'
+      }
+    }
+
+    function readScreenshotHideWindow() {
+      try {
+        const stored = window.localStorage?.getItem(SCREENSHOT_HIDE_STORAGE_KEY)
+        if (stored === 'false') return false
+      } catch {
+        // Ignore storage read errors in restricted contexts.
+      }
+      return true
+    }
+
+    function writeScreenshotHideWindow(value) {
+      try {
+        window.localStorage?.setItem(SCREENSHOT_HIDE_STORAGE_KEY, value ? 'true' : 'false')
+      } catch {
+        // Ignore storage write errors in restricted contexts.
+      }
+    }
+
+    function decodeBase64ToBytes(base64) {
+      const binary = window.atob(base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      return bytes
+    }
+
+    function attachScreenshotPngToComposer(anchorElement, pngBase64, filename) {
+      if (typeof pngBase64 !== 'string' || pngBase64 === '') return false
+      if (typeof File !== 'function' || typeof DataTransfer !== 'function') return false
+      const card = anchorElement?.closest?.('[data-composer-card]')
+        ?? document.querySelector?.('[data-composer-card]')
+      if (!card) return false
+      const bytes = decodeBase64ToBytes(pngBase64)
+      const file = new File([bytes], filename || 'screenshot.png', { type: 'image/png' })
+      const dt = new DataTransfer()
+      dt.items.add(file)
+      // Focusing the non-editable card routes document paste directly to this composer via file-intake.
+      if (typeof card.focus === 'function') card.focus({ preventScroll: true })
+      let attached = false
+      if (typeof ClipboardEvent === 'function') {
+        const event = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt
+        })
+        if (!event.clipboardData || event.clipboardData.items?.length === 0) {
+          try {
+            Object.defineProperty(event, 'clipboardData', { value: dt })
+          } catch {
+            // Keep browser-supplied clipboardData when non-configurable.
+          }
+        }
+        card.dispatchEvent(event)
+        attached = event.defaultPrevented === true
+      }
+      if (!attached) {
+        const fileInput = card.querySelector?.('input[type="file"]')
+        if (fileInput && !fileInput.disabled) {
+          try {
+            fileInput.files = dt.files
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+            attached = true
+          } catch {
+            // Ignore readonly input failures.
+          }
+        }
+      }
+      const editor = card.querySelector?.('[contenteditable="true"]')
+      if (editor && typeof editor.focus === 'function') {
+        editor.focus({ preventScroll: true })
+      }
+      return attached
+    }
+
+    function ScreenshotScissorsIcon() {
+      return React.createElement(
+        'svg',
+        {
+          width: 15,
+          height: 15,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.75,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true'
+        },
+        React.createElement('circle', { cx: 6, cy: 6, r: 3 }),
+        React.createElement('circle', { cx: 6, cy: 18, r: 3 }),
+        React.createElement('path', { d: 'M20 4 8.12 15.88' }),
+        React.createElement('path', { d: 'M14.47 14.48 20 20' }),
+        React.createElement('path', { d: 'M8.12 8.12 12 12' })
+      )
+    }
+
+    function ScreenshotChevronIcon() {
+      return React.createElement(
+        'svg',
+        {
+          width: 11,
+          height: 11,
+          viewBox: '0 0 12 12',
+          fill: 'none',
+          'aria-hidden': 'true'
+        },
+        React.createElement('path', {
+          d: 'M3 4.5 6 7.5 9 4.5',
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round'
+        })
+      )
+    }
+
+    function createScreenshotCoordinator(ctx, t) {
+      let state = {
+        busy: false,
+        hideWindow: readScreenshotHideWindow(),
+        status: null,
+        shortcutKeys: [],
+        shortcutAria: undefined
+      }
+      let inFlight = null
+      let feedbackTimer = null
+      let disposed = false
+      const listeners = new Set()
+
+      const notify = () => {
+        for (const listener of listeners) listener(state)
+      }
+
+      const setState = (patch) => {
+        if (disposed) return
+        state = { ...state, ...patch }
+        notify()
+      }
+
+      const showStatus = (status, timeoutMs) => {
+        if (feedbackTimer !== null) clearTimeout(feedbackTimer)
+        feedbackTimer = null
+        setState({ status })
+        if (status && timeoutMs > 0) {
+          feedbackTimer = setTimeout(() => {
+            feedbackTimer = null
+            setState({ status: null })
+          }, timeoutMs)
+        }
+      }
+
+      const capture = (mode = 'region', anchorElement = null) => {
+        if (inFlight) return inFlight
+        const bridge = window.dshDesktop
+        if (typeof bridge?.captureScreenshot !== 'function') return Promise.resolve({ ok: false })
+        inFlight = (async () => {
+          setState({ busy: true })
+          showStatus(null, 0)
+          try {
+            const result = await bridge.captureScreenshot({ mode, hideWindow: state.hideWindow })
+            if (disposed) return result
+            if (!result?.ok) {
+              if (result?.canceled !== true && typeof result?.error === 'string' && result.error !== '') {
+                showStatus({ kind: 'err', text: t('failed', { error: result.error }) }, 4500)
+              }
+              return result
+            }
+            if (result.action === 'copy') {
+              showStatus({ kind: 'ok', text: t('copied') }, 2500)
+              return result
+            }
+            const attached = attachScreenshotPngToComposer(anchorElement, result.pngBase64, result.filename)
+            if (!attached) {
+              showStatus({ kind: 'ok', text: t('attachFailed') }, 3500)
+            }
+            return result
+          } catch (error) {
+            if (!disposed) {
+              const msg = error instanceof Error ? error.message : String(error)
+              showStatus({ kind: 'err', text: t('failed', { error: msg }) }, 4500)
+            }
+            return { ok: false }
+          } finally {
+            inFlight = null
+            setState({ busy: false })
+          }
+        })()
+        return inFlight
+      }
+
+      const syncCatalogEntry = (catalog) => {
+        if (!Array.isArray(catalog)) return
+        const row = catalog.find((item) => item?.id === SCREENSHOT_COMMAND_ID)
+        const nextKeys = Array.isArray(row?.keys) ? row.keys : []
+        const nextAria = typeof row?.aria === 'string' ? row.aria : undefined
+        if (
+          state.shortcutAria === nextAria
+          && state.shortcutKeys.length === nextKeys.length
+          && state.shortcutKeys.every((key, idx) => key === nextKeys[idx])
+        ) {
+          return
+        }
+        setState({ shortcutKeys: nextKeys, shortcutAria: nextAria })
+      }
+
+      const registerInShortcuts = (shortcuts) => {
+        if (typeof shortcuts?.register !== 'function') return undefined
+        const disposeCommand = shortcuts.register({
+          id: SCREENSHOT_COMMAND_ID,
+          label: () => t('shortcutLabel'),
+          aliases: ['screenshot', 'capture', 'snip', '截屏', '截图'],
+          defaults: {
+            'desktop:macos': { code: 'KeyS', modifiers: ['primary', 'shift'] },
+            'desktop:windows': { code: 'KeyS', modifiers: ['primary', 'shift'] },
+            'desktop:linux': { code: 'KeyS', modifiers: ['primary', 'shift'] }
+          },
+          regions: ['page', 'editable', 'terminal'],
+          modals: [],
+          resolve: () => ({
+            status: 'handled',
+            run: () => { void capture('region') }
+          })
+        })
+        if (typeof shortcuts.catalog?.getSnapshot === 'function') {
+          syncCatalogEntry(shortcuts.catalog.getSnapshot())
+        }
+        const unsubscribeCatalog = typeof shortcuts.catalog?.subscribe === 'function'
+          ? shortcuts.catalog.subscribe(() => { syncCatalogEntry(shortcuts.catalog.getSnapshot()) })
+          : undefined
+        return () => {
+          unsubscribeCatalog?.()
+          disposeCommand?.()
+        }
+      }
+
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['shortcuts'], (scope) => {
+          scope.effect(() => registerInShortcuts(scope.shortcuts))
+        })
+      }
+
+      const unsubscribeGlobal = typeof window.dshDesktop?.onScreenshotShortcut === 'function'
+        ? window.dshDesktop.onScreenshotShortcut(() => { void capture('region') })
+        : undefined
+
+      return {
+        getSnapshot: () => state,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        capture,
+        toggleHideWindow: () => {
+          const next = !state.hideWindow
+          writeScreenshotHideWindow(next)
+          setState({ hideWindow: next })
+        },
+        dispose: () => {
+          disposed = true
+          unsubscribeGlobal?.()
+          if (feedbackTimer !== null) {
+            clearTimeout(feedbackTimer)
+            feedbackTimer = null
+          }
+          listeners.clear()
+        }
+      }
+    }
+
+    function RendCoreScreenshotButton({ t, coordinator }) {
+      const [snapshot, setSnapshot] = React.useState(() => coordinator.getSnapshot())
+      const [menuOpen, setMenuOpen] = React.useState(false)
+      const wrapRef = React.useRef(null)
+
+      React.useEffect(() => {
+        setSnapshot(coordinator.getSnapshot())
+        return coordinator.subscribe(setSnapshot)
+      }, [coordinator])
+
+      React.useEffect(() => {
+        if (!menuOpen) return
+        const onPointerDown = (event) => {
+          if (wrapRef.current && typeof wrapRef.current.contains === 'function' && wrapRef.current.contains(event.target)) {
+            return
+          }
+          setMenuOpen(false)
+        }
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setMenuOpen(false)
+        }
+        document.addEventListener?.('pointerdown', onPointerDown, true)
+        window.addEventListener?.('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener?.('pointerdown', onPointerDown, true)
+          window.removeEventListener?.('keydown', onKeyDown, true)
+        }
+      }, [menuOpen])
+
+      const h = React.createElement
+      const keepFocus = (event) => { event.preventDefault() }
+      const shortcutText = snapshot.shortcutKeys.length > 0 ? snapshot.shortcutKeys.join('') : ''
+
+      const mainButton = h(
+        'button',
+        {
+          type: 'button',
+          className: 'dshDesktopScreenshotMain',
+          'data-rendcore-screenshot-button': 'true',
+          disabled: snapshot.busy,
+          title: shortcutText ? `${t('button')} (${shortcutText})` : t('button'),
+          'aria-label': t('button'),
+          'aria-keyshortcuts': snapshot.shortcutAria,
+          onMouseDown: keepFocus,
+          onClick: () => {
+            setMenuOpen(false)
+            void coordinator.capture('region', wrapRef.current)
+          }
+        },
+        h(ScreenshotScissorsIcon)
+      )
+
+      return h(
+        'div',
+        { ref: wrapRef, className: 'dshDesktopScreenshotWrap', 'data-rendcore-screenshot-wrap': 'true' },
+        snapshot.status && h('span', {
+          className: 'dshDesktopScreenshotStatus',
+          'data-kind': snapshot.status.kind,
+          role: snapshot.status.kind === 'err' ? 'alert' : 'status'
+        }, snapshot.status.text),
+        menuOpen && h(
+          'div',
+          {
+            className: 'dshDesktopScreenshotMenu',
+            role: 'menu',
+            'data-rendcore-screenshot-menu': 'true'
+          },
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            className: 'dshDesktopScreenshotMenuItem',
+            'data-rendcore-screenshot-action': 'region',
+            onMouseDown: keepFocus,
+            onClick: () => {
+              setMenuOpen(false)
+              void coordinator.capture('region', wrapRef.current)
+            }
+          },
+          h('span', { className: 'dshDesktopScreenshotMenuCheck', 'aria-hidden': 'true' }, ''),
+          h('span', { className: 'dshDesktopScreenshotMenuText' }, t('region')),
+          shortcutText && h('span', { className: 'dshDesktopScreenshotMenuKey' }, shortcutText)),
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            className: 'dshDesktopScreenshotMenuItem',
+            'data-rendcore-screenshot-action': 'fullscreen',
+            onMouseDown: keepFocus,
+            onClick: () => {
+              setMenuOpen(false)
+              void coordinator.capture('fullscreen', wrapRef.current)
+            }
+          },
+          h('span', { className: 'dshDesktopScreenshotMenuCheck', 'aria-hidden': 'true' }, ''),
+          h('span', { className: 'dshDesktopScreenshotMenuText' }, t('fullscreen'))),
+          h('div', { className: 'dshDesktopScreenshotMenuSep', role: 'separator' }),
+          h('button', {
+            type: 'button',
+            role: 'menuitemcheckbox',
+            'aria-checked': snapshot.hideWindow,
+            className: 'dshDesktopScreenshotMenuItem',
+            'data-rendcore-screenshot-toggle-hide': 'true',
+            onMouseDown: keepFocus,
+            onClick: () => { coordinator.toggleHideWindow() }
+          },
+          h('span', { className: 'dshDesktopScreenshotMenuCheck', 'aria-hidden': 'true' }, snapshot.hideWindow ? '✓' : ''),
+          h('span', { className: 'dshDesktopScreenshotMenuText' }, t('hideWindow'))),
+          h('div', { className: 'dshDesktopScreenshotMenuHint' }, t('shortcutHint'))
+        ),
+        h(
+          'div',
+          { className: 'dshDesktopScreenshotGroup', 'data-open': menuOpen ? 'true' : 'false' },
+          typeof Tooltip === 'function'
+            ? h(Tooltip, {
+                label: t('button'),
+                shortcutKeys: snapshot.shortcutKeys.length > 0 ? snapshot.shortcutKeys : undefined,
+                side: 'top',
+                delayMs: 350,
+                portal: true
+              }, mainButton)
+            : mainButton,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dshDesktopScreenshotChevron',
+              'data-rendcore-screenshot-more': 'true',
+              disabled: snapshot.busy,
+              title: t('more'),
+              'aria-label': t('more'),
+              'aria-haspopup': 'menu',
+              'aria-expanded': menuOpen,
+              onMouseDown: keepFocus,
+              onClick: () => { setMenuOpen((prev) => !prev) }
+            },
+            h(ScreenshotChevronIcon)
+          )
+        )
+      )
+    }
+
     function sameModelCatalog(left, right) {
       if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
       try {
@@ -730,6 +1170,19 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(ACTIONS_NS, actionMessages))
       const actionText = ctx.locale.bind(ACTIONS_NS)
       let modelRefreshCoordinator = null
+      if (typeof window.dshDesktop?.captureScreenshot === 'function') {
+        ctx.effect(() => ctx.locale.register(SCREENSHOT_NS, screenshotMessages))
+        const screenshotText = ctx.locale.bind(SCREENSHOT_NS)
+        const screenshotCoordinator = createScreenshotCoordinator(ctx, screenshotText)
+        ctx.effect(() => () => { screenshotCoordinator.dispose() })
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
+          id: 'rendcore-screenshot',
+          order: 10,
+          locale: SCREENSHOT_NS,
+          inject: () => ({ t: screenshotText, coordinator: screenshotCoordinator })
+        }, RendCoreScreenshotButton))
+      }
       if (typeof window.dshDesktop?.refreshRendCoreModels === 'function') {
         ctx.effect(() => ctx.locale.register(REFRESH_MODELS_NS, refreshModelsMessages))
         const refreshText = ctx.locale.bind(REFRESH_MODELS_NS)
@@ -880,6 +1333,93 @@ window.__ModuleLoader__.load({
           }
           .dshDesktopRefreshStatus[data-kind="err"] { color:#f04438; }
           @keyframes dshDesktopRefreshSpin { from { transform:rotate(0deg); } to { transform:rotate(360deg); } }
+          .dshDesktopScreenshotWrap {
+            position:relative; display:inline-flex; align-items:center; flex:none; min-width:0;
+          }
+          .dshDesktopScreenshotGroup {
+            display:inline-flex; align-items:center; height:28px; border-radius:8px;
+            color:var(--dsw-alias-label-secondary);
+          }
+          .dshDesktopScreenshotGroup:hover,
+          .dshDesktopScreenshotGroup[data-open="true"] {
+            background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));
+            color:var(--dsw-alias-label-primary);
+          }
+          .dshDesktopScreenshotMain,
+          .dshDesktopScreenshotChevron {
+            box-sizing:border-box; appearance:none; -webkit-appearance:none;
+            display:inline-flex; align-items:center; justify-content:center;
+            height:28px; border:0; background:transparent; color:inherit;
+            font:inherit; cursor:pointer; padding:0;
+          }
+          .dshDesktopScreenshotMain {
+            width:28px; border-radius:8px 0 0 8px;
+          }
+          .dshDesktopScreenshotChevron {
+            width:16px; border-radius:0 8px 8px 0; opacity:.82;
+          }
+          .dshDesktopScreenshotMain:hover:not(:disabled),
+          .dshDesktopScreenshotChevron:hover:not(:disabled) {
+            background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent);
+            opacity:1;
+          }
+          .dshDesktopScreenshotMain:focus-visible,
+          .dshDesktopScreenshotChevron:focus-visible {
+            outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px;
+          }
+          .dshDesktopScreenshotMain:disabled,
+          .dshDesktopScreenshotChevron:disabled { opacity:.5; cursor:wait; }
+          .dshDesktopScreenshotMenu {
+            position:absolute; left:0; bottom:calc(100% + 6px); z-index:60;
+            min-width:176px; padding:4px; border-radius:10px;
+            background:var(--dsw-alias-bg-layer-1,#1e1f22);
+            border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.12));
+            box-shadow:var(--dsw-elevation-prominent,0 8px 24px rgba(0,0,0,.36));
+            display:flex; flex-direction:column; gap:2px;
+          }
+          .dshDesktopScreenshotMenuItem {
+            box-sizing:border-box; appearance:none; -webkit-appearance:none;
+            display:flex; align-items:center; gap:6px; width:100%;
+            height:30px; padding:0 10px 0 8px; border:0; border-radius:7px;
+            background:transparent; color:var(--dsw-alias-label-primary);
+            font:inherit; font-size:12.5px; line-height:18px; text-align:left;
+            white-space:nowrap; cursor:pointer;
+          }
+          .dshDesktopScreenshotMenuItem:hover {
+            background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));
+          }
+          .dshDesktopScreenshotMenuCheck {
+            display:inline-flex; align-items:center; justify-content:center;
+            width:14px; font-size:12px; color:var(--dsw-alias-state-business-primary,#01d2fc);
+            flex:none;
+          }
+          .dshDesktopScreenshotMenuText { flex:1; min-width:0; }
+          .dshDesktopScreenshotMenuKey {
+            margin-left:12px; font-size:11px; line-height:16px;
+            color:var(--dsw-alias-label-tertiary,#8b909a);
+            font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+            flex:none;
+          }
+          .dshDesktopScreenshotMenuHint {
+            padding:4px 10px 4px 28px; font-size:11px; line-height:15px;
+            color:var(--dsw-alias-label-tertiary,#8b909a);
+            white-space:nowrap;
+          }
+          .dshDesktopScreenshotMenuSep {
+            height:1px; margin:3px 6px;
+            background:var(--dsw-alias-border-l2,rgba(255,255,255,.12));
+          }
+          .dshDesktopScreenshotStatus {
+            position:absolute; left:0; bottom:calc(100% + 6px); z-index:20;
+            padding:4px 8px; border-radius:6px;
+            background:var(--dsw-alias-bg-layer-1,#1e1f22);
+            border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.12));
+            max-width:min(320px, 70vw); overflow:hidden; text-overflow:ellipsis;
+            font-size:12px; line-height:16px; white-space:nowrap; pointer-events:none;
+            color:var(--dsw-alias-label-primary);
+            box-shadow:var(--dsw-elevation-prominent,0 4px 12px rgba(0,0,0,.28));
+          }
+          .dshDesktopScreenshotStatus[data-kind="err"] { color:#f04438; }
         `
         document.head.appendChild(style)
         return () => style.remove()
@@ -943,6 +1483,7 @@ window.__ModuleLoader__.load({
     exports.configuredLinkDestination = configuredLinkDestination
     exports.linkClickFollowsSetting = linkClickFollowsSetting
     exports.conversationSessionId = conversationSessionId
+    exports.attachScreenshotPngToComposer = attachScreenshotPngToComposer
     return module.exports
   }
 })

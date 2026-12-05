@@ -1,5 +1,6 @@
 /** Product-window shortcut preferences and native key delivery. */
-import { ipcMain, type Input, type IpcMainInvokeEvent } from 'electron'
+import { globalShortcut, ipcMain, type Input, type IpcMainInvokeEvent } from 'electron'
+import { bindingToElectronAccelerator, SCREENSHOT_COMMAND_ID } from '../../shared/screenshot'
 import {
   bindingKey,
   effectiveShortcuts,
@@ -68,15 +69,42 @@ export function installDesktopShortcuts(
   getWindow: () => ShortcutWindow | undefined,
   userData: string,
   platform: ShortcutPlatform,
-  updateMenu: () => void
+  updateMenu: () => void,
+  onScreenshotShortcut?: () => void
 ): DesktopShortcutController {
   let definitions: readonly ShortcutDefinition[] = []
   let recording = false
   let revision: ShortcutRevision | undefined
   let closeBinding: NormalizedBinding | null = null
+  let screenshotBinding: NormalizedBinding | null = null
+  let registeredGlobalScreenshotAccelerator: string | undefined
   let editingInput: ShortcutContents | undefined
   const scopedDesktop = platform === 'windows' || platform === 'macos' || platform === 'linux'
   const disposers = new Set<() => void>()
+  const unregisterGlobalScreenshot = (): void => {
+    if (registeredGlobalScreenshotAccelerator === undefined) return
+    const previous = registeredGlobalScreenshotAccelerator
+    registeredGlobalScreenshotAccelerator = undefined
+    if (typeof globalShortcut?.unregister === 'function') {
+      try { globalShortcut.unregister(previous) } catch { /* Ignore cleanup failure. */ }
+    }
+  }
+  const syncGlobalScreenshot = (): void => {
+    if (onScreenshotShortcut === undefined) return
+    const next = recording ? undefined : bindingToElectronAccelerator(screenshotBinding, platform)
+    if (next === registeredGlobalScreenshotAccelerator) return
+    unregisterGlobalScreenshot()
+    if (next === undefined || typeof globalShortcut?.register !== 'function') return
+    try {
+      const ok = globalShortcut.register(next, () => {
+        if (recording) return
+        onScreenshotShortcut()
+      })
+      if (ok) registeredGlobalScreenshotAccelerator = next
+    } catch {
+      // Another desktop app may hold the global accelerator; in-app dispatch still works.
+    }
+  }
   const closeAccelerator = (): string | undefined => presentBinding(closeBinding, platform).aria
     ?.replace('Meta+', 'Command+').replace(/Arrow(Up|Down|Left|Right)$/u, '$1')
   const sendMenuClose = (): void => {
@@ -100,6 +128,9 @@ export function installDesktopShortcuts(
       : undefined
     const close = rows.find(row => row.id === 'page.close')
     closeBinding = close?.issue === null && close.conflicts.length === 0 ? close.binding : null
+    const screenshot = rows.find(row => row.id === SCREENSHOT_COMMAND_ID)
+    screenshotBinding = screenshot?.issue === null && screenshot.conflicts.length === 0 ? screenshot.binding : null
+    syncGlobalScreenshot()
     if (wasEnabled !== (revision !== undefined) || previousAccelerator !== closeAccelerator()) updateMenu()
     const window = getWindow()
     if (window !== undefined && !window.isDestroyed() && window.webContents.mainFrame.url.startsWith('dsh-app://app/')) {
@@ -128,6 +159,7 @@ export function installDesktopShortcuts(
     const window = assertSender(event)
     if (typeof active !== 'boolean') throw new Error('desktop shortcuts: invalid recording state')
     recording = active
+    syncGlobalScreenshot()
     window.webContents.setIgnoreMenuShortcuts(active)
   })
   ipcMain.handle(DESKTOP_IPC.shortcutsCloseWindow, (event, expected: unknown) => {
@@ -156,6 +188,8 @@ export function installDesktopShortcuts(
       definitions = []
       keys.clear()
       recording = false
+      screenshotBinding = null
+      unregisterGlobalScreenshot()
       persistence.setDefinitions(null)
     }
     const navigation = (details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
@@ -349,6 +383,7 @@ export function installDesktopShortcuts(
       return attachInput(window, guest, name)
     },
     dispose() {
+      unregisterGlobalScreenshot()
       for (const dispose of disposers) dispose()
       persistence.dispose()
       for (const channel of [

@@ -47,6 +47,8 @@ import { applyMacosWindowBackdrop } from '../macos-window-backdrop'
 import { desktopWindowChrome, windowsChromeBackground, windowsTitleBarOverlay } from './window-chrome'
 import { buildWebImportViewModel } from '../web-import-view'
 import { RENDCORE_UPSTREAM_IPC } from '../../shared/rendcore-upstreams'
+import { SCREENSHOT_IPC } from '../../shared/screenshot'
+import { captureDesktopScreenshot } from './screenshot'
 import { classifyDesktopInstall } from '../profile/desktop-install-state'
 import { RendCoreUpstreamSettings } from '../runtime/rendcore-upstream-settings'
 import { RendCoreBackendHost } from '../runtime/rendcore-backend-host'
@@ -764,7 +766,12 @@ async function main(): Promise<void> {
     () => mainWindow,
     app.getPath('userData'),
     adapter.clientPlatform,
-    refreshApplicationMenu
+    refreshApplicationMenu,
+    () => {
+      if (mainWindow === undefined || mainWindow.isDestroyed()) return
+      if (!mainWindow.webContents.mainFrame.url.startsWith('dsh-app://app/')) return
+      mainWindow.webContents.send(SCREENSHOT_IPC.shortcutTrigger)
+    }
   )
   shortcuts.attach(window)
   refreshApplicationMenu()
@@ -1144,6 +1151,16 @@ async function main(): Promise<void> {
       return result
     })
   }
+  ipcMain.handle(SCREENSHOT_IPC.capture, (event, options: unknown) => {
+    const targetWindow = assertMain(event)
+    return captureDesktopScreenshot({
+      mainWindow: targetWindow,
+      preloadPath: preload,
+      overlayPagePath: packagedPagePath('screenshot-overlay.html'),
+      locale: menuLocale,
+      options
+    })
+  })
   ipcMain.handle(DESKTOP_IPC.localeBootstrap, async event => {
     assertMain(event)
     return {

@@ -685,9 +685,14 @@ function onUiLocale(_event: Electron.IpcRendererEvent, next: unknown): void {
   render()
   renderAbout()
 }
-ipcRenderer.on('updates:status-changed', onUpdateStatus)
-ipcRenderer.on('desktop:show-about', onShowAbout)
-ipcRenderer.on('desktop:ui-locale', onUiLocale)
+const skipUpdateUiForOverlay = typeof location !== 'undefined'
+  && location.protocol === 'file:'
+  && location.pathname.endsWith('/screenshot-overlay.html')
+if (!skipUpdateUiForOverlay) {
+  ipcRenderer.on('updates:status-changed', onUpdateStatus)
+  ipcRenderer.on('desktop:show-about', onShowAbout)
+  ipcRenderer.on('desktop:ui-locale', onUiLocale)
+}
 
 function closeAbout(): void {
   aboutOpen = false
@@ -778,12 +783,14 @@ window.addEventListener('unload', () => {
   ipcRenderer.removeListener('desktop:ui-locale', onUiLocale)
 }, { once: true })
 
-void ipcRenderer
-  .invoke('updates:status')
-  .then((status: UpdateStatus) => {
-    if (!receivedStatusEvent) applyStatus(status, 'snapshot')
-  })
-  .catch((error: unknown) => console.warn('[updater] unable to read update status', error))
+if (!skipUpdateUiForOverlay) {
+  void ipcRenderer
+    .invoke('updates:status')
+    .then((status: UpdateStatus) => {
+      if (!receivedStatusEvent) applyStatus(status, 'snapshot')
+    })
+    .catch((error: unknown) => console.warn('[updater] unable to read update status', error))
+}
 
 
 export function mountDesktopUpdateUi(): void {

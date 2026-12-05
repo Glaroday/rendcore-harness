@@ -1,4 +1,11 @@
 import { RENDCORE_UPSTREAM_IPC, type RendCoreModelRefreshResult, type RendCoreUpstreamSnapshot } from '../shared/rendcore-upstreams'
+import {
+  SCREENSHOT_IPC,
+  type ScreenshotCaptureOptions,
+  type ScreenshotCaptureResult,
+  type ScreenshotOverlayPayload,
+  type ScreenshotOverlaySubmit
+} from '../shared/screenshot'
 import { contextBridge, ipcRenderer, webFrame, webUtils, type IpcRendererEvent } from 'electron'
 import type {
   DesktopShortcutInput,
@@ -27,8 +34,18 @@ import { installAppNavigationGuard } from './app-navigation'
 
 const appDocument = location.protocol === `${SCHEME}:` && location.hostname === 'app'
 const webImportDocument = location.protocol === 'file:' && location.pathname.endsWith('/web-import.html')
+const screenshotOverlayDocument = location.protocol === 'file:' && location.pathname.endsWith('/screenshot-overlay.html')
 
-if (usesDesktopCaption(process.platform)) {
+if (screenshotOverlayDocument) {
+  contextBridge.exposeInMainWorld('dshScreenshotOverlay', {
+    init: () => ipcRenderer.invoke(SCREENSHOT_IPC.overlayInit) as Promise<ScreenshotOverlayPayload | null>,
+    ready: () => ipcRenderer.invoke(SCREENSHOT_IPC.overlayReady) as Promise<{ ok: boolean }>,
+    submit: (payload: ScreenshotOverlaySubmit) => ipcRenderer.invoke(SCREENSHOT_IPC.overlaySubmit, payload) as Promise<{ ok: boolean }>,
+    cancel: () => ipcRenderer.invoke(SCREENSHOT_IPC.overlayCancel) as Promise<{ ok: boolean }>
+  })
+}
+
+if (!screenshotOverlayDocument && usesDesktopCaption(process.platform)) {
   // This preload runs before <html> exists. Harness reads the marker while
   // creating its first frame, so the attribute has to land as soon as the
   // element appears. The caption menu itself waits until the body exists.
@@ -101,6 +118,8 @@ const desktopBridge: {
     save: (preferred: string | null) => Promise<RendCoreUpstreamSnapshot>
   }
   refreshRendCoreModels?: () => Promise<RendCoreModelRefreshResult>
+  captureScreenshot?: (options?: ScreenshotCaptureOptions) => Promise<ScreenshotCaptureResult>
+  onScreenshotShortcut?: (listener: () => void) => () => void
   openMobilePairing?: () => Promise<void>
   getMobileStatus?: () => Promise<{ connected?: boolean }>
   onMobileStatus?: (listener: (status: { connected: boolean }) => void) => () => void
@@ -162,6 +181,13 @@ if (appDocument) {
     }
   }
   desktopBridge.openRepairAgent = () => ipcRenderer.invoke(DESKTOP_IPC.repairOpen) as Promise<{ ok?: boolean; error?: string }>
+  desktopBridge.captureScreenshot = (options?: ScreenshotCaptureOptions) =>
+    ipcRenderer.invoke(SCREENSHOT_IPC.capture, options) as Promise<ScreenshotCaptureResult>
+  desktopBridge.onScreenshotShortcut = listener => {
+    const receive = (): void => { listener() }
+    ipcRenderer.on(SCREENSHOT_IPC.shortcutTrigger, receive)
+    return () => { ipcRenderer.removeListener(SCREENSHOT_IPC.shortcutTrigger, receive) }
+  }
   desktopBridge.restartHarness = () => ipcRenderer.invoke(DESKTOP_IPC.restartHarness) as Promise<{ ok: boolean }>
   desktopBridge.getRepairDraft = sessionId => ipcRenderer.invoke(DESKTOP_IPC.repairDraftGet, sessionId) as Promise<{ text?: string; token?: string }>
   desktopBridge.acknowledgeRepairDraft = (sessionId, token) => ipcRenderer.invoke(DESKTOP_IPC.repairDraftAck, sessionId, token) as Promise<{ ok: boolean }>
@@ -195,5 +221,5 @@ if (appDocument) {
     }
   })
 }
-contextBridge.exposeInMainWorld('dshDesktop', desktopBridge)
+if (!screenshotOverlayDocument) contextBridge.exposeInMainWorld('dshDesktop', desktopBridge)
 if (appDocument && process.platform === 'darwin') installScrollDragRegionRefresh(document)
