@@ -101,7 +101,7 @@ return () => observer.disconnect()
 const updateSettingsIcon = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M12 4v3M12 17v3M4 12h3M17 12h3M6.35 6.35l2.1 2.1M15.55 15.55l2.1 2.1M17.65 6.35l-2.1 2.1M8.45 15.55l-2.1 2.1" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><circle cx="12" cy="12" r="3.25" stroke="currentColor" stroke-width="1.65"/></svg>`
 
 const updateSettingsButtonStyles = `
-  #${UPDATE_SETTINGS_BUTTON_ID} { appearance:none; width:32px; height:32px; color:var(--dsw-alias-label-secondary,#73777f); background:transparent; border:0; border-radius:9px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+  #${UPDATE_SETTINGS_BUTTON_ID} { appearance:none; flex:none; width:32px; height:32px; color:var(--dsw-alias-label-secondary,#73777f); background:transparent; border:0; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
   #${UPDATE_SETTINGS_BUTTON_ID}:hover { color:var(--dsw-alias-label-primary,#202124); background:var(--dsw-alias-interactive-bg-hover,rgba(32,33,36,.08)); }
   #${UPDATE_SETTINGS_BUTTON_ID}[hidden] { display:none; }
   #rendcore-update-settings-dialog { width:min(560px,calc(100vw - 32px)); color:var(--dsw-alias-label-primary,#202124); background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#ccc); border-radius:8px; padding:0; font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }

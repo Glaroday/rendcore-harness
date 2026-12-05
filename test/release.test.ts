@@ -13,7 +13,7 @@ const releaseAssets = [
 ]
 
 /** The exact Harness build every `@deepseek-ai/dsh-*` production dep is pinned to. */
-const HARNESS_VERSION = '0.2.2-rc.5'
+const HARNESS_VERSION = '0.2.3-alpha.3'
 
 describe('GitHub release contract', () => {
   it('keeps the package and lockfile versions aligned', async () => {
@@ -687,7 +687,11 @@ describe('rollback catalog publication', () => {
       'utf8'
     )
     expect(yml).toContain('releases/archive/')
-    expect(yml).toContain('from append_version_index import append_version_index')
+    // Products may wrap the publisher; retain the archive-before-index contract.
+    const archive = yml.indexOf('path_in_repo=f"releases/archive/{version}"')
+    const publishIndex = yml.indexOf('append_version_index(api, repo_id, token, version)')
+    expect(archive).toBeGreaterThanOrEqual(0)
+    expect(publishIndex).toBeGreaterThan(archive)
     expect(yml).toContain('releases/versions.json')
   })
 })

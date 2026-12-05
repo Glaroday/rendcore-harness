@@ -347,4 +347,82 @@ describe('RendCore keyed 8600 catalog and capability memory', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('merges 8600 configured:false models confirmed by keyed gateway /v1/models with fallback capabilities', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'rc-unconfigured-fallback-'))
+    const dshHome = join(root, 'harness')
+    await mkdir(dshHome, { recursive: true })
+    const basePatchPath = join(root, 'dsh-desktop.patch.yml')
+    await writeFile(basePatchPath, basePatch, 'utf8')
+    await writeFile(join(dshHome, '.credentials.yaml'), 'version: 1\nrefs:\n  RENDCORE_API_KEY: cpa_glm54_key\n', 'utf8')
+    const realFetch = globalThis.fetch
+    const seenUrls: string[] = []
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url)
+      seenUrls.push(target)
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer cpa_glm54_key')
+      if (target === RENDCORE_CATALOG_ENDPOINTS[0]) {
+        return Response.json({
+          stats: { key_filtered: true },
+          models: [
+            { id: 'gpt-6.1-sol', configured: true, context: 1050000, max_output: 128000, input_modalities: ['text', 'image'] },
+            { id: 'glm-5.4', configured: false },
+            { id: 'unassigned-hidden', configured: false },
+            { id: 'gpt-image-2', configured: false }
+          ]
+        })
+      }
+      if (target === `${RENDCORE_API_ENDPOINTS[0]}/models`) {
+        return Response.json({
+          object: 'list',
+          data: [
+            { id: 'gpt-6.1-sol', object: 'model' },
+            { id: 'glm-5.4', object: 'model' },
+            { id: 'gpt-image-2', object: 'model' }
+          ]
+        })
+      }
+      throw new Error(`unexpected fetch: ${target}`)
+    }) as typeof fetch
+    try {
+      const prepared = await prepareRendCoreModelCatalog(basePatchPath, dshHome, () => {}, 'http://127.0.0.1:43210/rendcore-x/v1')
+      expect(prepared.source).toBe('online')
+      expect(prepared.models.map((m) => m.id)).toEqual(['gpt-6.1-sol', 'glm-5.4'])
+      const glm54 = prepared.models.find((m) => m.id === 'glm-5.4')
+      expect(glm54).toMatchObject({
+        id: 'glm-5.4',
+        name: 'glm-5.4',
+        contextWindow: 1_000_000,
+        maxTokens: 128_000,
+        input: ['text', 'image'],
+        reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' }
+      })
+      expect(() => PiAiConfig({
+        providers: {
+          rendcore: {
+            api: 'openai-completions',
+            baseURL: 'http://127.0.0.1/v1',
+            models: prepared.models
+          }
+        }
+      })).not.toThrow()
+      expect(seenUrls).toEqual([RENDCORE_CATALOG_ENDPOINTS[0], `${RENDCORE_API_ENDPOINTS[0]}/models`])
+
+      // Live refresh merges the same fallback model too.
+      const refreshed = await refreshRendCoreModelCatalog(basePatchPath, dshHome, () => {})
+      expect(refreshed.ok).toBe(true)
+      expect(refreshed.models.map((m) => m.id)).toEqual(['gpt-6.1-sol', 'glm-5.4'])
+      expect(refreshed.models[1]).toEqual({
+        id: 'glm-5.4',
+        name: 'glm-5.4',
+        contextWindow: 1_000_000,
+        maxTokens: 128_000,
+        input: ['text', 'image'],
+        reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' }
+      })
+    } finally {
+      globalThis.fetch = realFetch
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

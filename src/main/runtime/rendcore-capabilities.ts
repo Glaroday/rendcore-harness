@@ -17,6 +17,34 @@ export interface RendCoreModel {
 
 /** The only modalities the pi-ai adapter accepts (MODALITIES in dsh-llm-pi-ai). */
 export const DEFAULT_INPUT: Array<'text' | 'image'> = ['text', 'image']
+export const DEFAULT_REASONING_EFFORTS: Readonly<Record<string, string>> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high'
+}
+
+export function fallbackRendCoreModel(id: string, name?: string): RendCoreModel {
+  const normalized = id.toLowerCase()
+  const contextWindow = /gpt-oss/.test(normalized) ? 131_072
+    : /gpt-5\.4-mini|gpt-5\.3-codex/.test(normalized) ? 400_000
+      : /gemini/.test(normalized) ? 1_048_576
+        : 1_000_000
+  const maxTokens = clampMaxTokens(/gemini/.test(normalized) ? 65_536 : 128_000, contextWindow)
+  const reasoningEfforts: Record<string, string | null> = /^gpt-5\.6-(sol|terra|luna)$/.test(normalized)
+    ? { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
+    : /^gpt-5\.(4|5)$/.test(normalized)
+      ? { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' }
+      : { ...DEFAULT_REASONING_EFFORTS }
+  return {
+    id,
+    name: stringValue(name) || id,
+    contextWindow,
+    maxTokens,
+    input: [...DEFAULT_INPUT],
+    inputStated: false,
+    reasoningEfforts
+  }
+}
 
 export function parseCapabilities(payload: unknown): RendCoreModel[] {
   const entries = payload && typeof payload === 'object'
@@ -48,6 +76,81 @@ export function parseCapabilities(payload: unknown): RendCoreModel[] {
       reasoningEfforts: parseReasoning(value.thinking ?? value.reasoning_efforts ?? value.reasoningEfforts)
     }]
   }))
+}
+
+/**
+ * Models marked `configured: false` in the :8600 catalog (e.g. glm-5.4 when
+ * its metadata has not been filled in yet). These are only admitted after the
+ * keyed gateway `/v1/models` confirms the caller can actually use them, with
+ * safe fallback capacities for any omitted fields.
+ */
+export function parseUnconfiguredCapabilities(payload: unknown): RendCoreModel[] {
+  const entries = payload && typeof payload === 'object'
+    ? (payload as Record<string, unknown>).models
+    : undefined
+  if (!Array.isArray(entries)) return []
+  const configuredIds = new Set(parseCapabilities(payload).map((model) => model.id.toLowerCase()))
+  return unique(entries.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return []
+    const value = entry as Record<string, unknown>
+    if (value.configured !== false) return []
+    const id = stringValue(value.id)
+    if (!id || configuredIds.has(id.toLowerCase()) || isImageGenerationOnly(id, value)) return []
+    const fallback = fallbackRendCoreModel(id, stringValue(value.display_name ?? value.displayName ?? value.name) || id)
+    const modalities = arrayOfStrings(
+      value.input ?? value.modalities ?? value.input_modalities ?? value.supported_modalities
+    )
+    const input = resolveInput(modalities, value)
+    const contextWindow = positiveInteger(value.context ?? value.context_window ?? value.contextWindow) ?? fallback.contextWindow
+    const maxTokens = clampMaxTokens(
+      positiveInteger(value.max_output ?? value.max_tokens ?? value.maxTokens) ?? fallback.maxTokens,
+      contextWindow
+    )
+    const reasoningEfforts = parseReasoning(value.thinking ?? value.reasoning_efforts ?? value.reasoningEfforts) ?? fallback.reasoningEfforts
+    return [{
+      id,
+      name: fallback.name,
+      contextWindow,
+      maxTokens,
+      input: input.value,
+      inputStated: input.stated,
+      reasoningEfforts
+    }]
+  }))
+}
+
+export function parseGatewayModelIds(payload: unknown): string[] {
+  const data = payload && typeof payload === 'object'
+    ? (payload as Record<string, unknown>).data
+    : undefined
+  if (!Array.isArray(data)) return []
+  return data.flatMap((entry) => {
+    const id = typeof entry === 'string'
+      ? entry.trim()
+      : entry && typeof entry === 'object'
+        ? stringValue((entry as Record<string, unknown>).id)
+        : ''
+    return id && !isImageGenerationOnly(id, typeof entry === 'object' ? entry as Record<string, unknown> : undefined)
+      ? [id]
+      : []
+  }).filter((id, index, all) => all.findIndex((item) => item.toLowerCase() === id.toLowerCase()) === index)
+}
+
+export function mergeUnconfiguredGatewayModels(
+  configured: readonly RendCoreModel[],
+  unconfigured: readonly RendCoreModel[],
+  gatewayIds: readonly string[]
+): { models: RendCoreModel[]; added: RendCoreModel[] } {
+  if (unconfigured.length === 0 || gatewayIds.length === 0) {
+    return { models: [...configured], added: [] }
+  }
+  const configuredIds = new Set(configured.map((model) => model.id.toLowerCase()))
+  const allowedIds = new Set(gatewayIds.map((id) => id.toLowerCase()))
+  const added = unconfigured.filter((model) => {
+    const key = model.id.toLowerCase()
+    return allowedIds.has(key) && !configuredIds.has(key)
+  })
+  return { models: [...configured, ...added], added }
 }
 
 export function isKeyFilteredCatalog(payload: unknown): boolean {

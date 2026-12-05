@@ -2,12 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(),
   handlers: new Map<string, (...args: any[]) => void>(),
-  updater: { setFeedURL: vi.fn(), checkForUpdates: vi.fn(), downloadUpdate: vi.fn(), quitAndInstall: vi.fn(), on: vi.fn(), autoDownload: false, allowDowngrade: false, allowPrerelease: false }
+  updater: { setFeedURL: vi.fn(), checkForUpdates: vi.fn(), downloadUpdate: vi.fn(), quitAndInstall: vi.fn(), on: vi.fn(), emit: vi.fn(), autoDownload: false, allowDowngrade: false, allowPrerelease: false }
 }))
 vi.mock('../src/main/desktop-service', () => ({ checkDesktopUpdate: vi.fn() }))
 vi.mock('../src/main/update/version-catalog', async importOriginal => ({ ...await importOriginal<object>(), fetchAvailableReleases: mocks.catalog }))
 vi.mock('electron-updater', () => ({ default: { autoUpdater: mocks.updater } }))
-vi.mock('electron', () => ({ app: { isPackaged: true, getVersion: () => '0.8.0', getPath: () => '/nonexistent-desktop-test', isReady: () => true }, BrowserWindow: { getAllWindows: () => [] }, powerMonitor: { on: vi.fn(), removeListener: vi.fn() }, net: { fetch: vi.fn() }, ipcMain: { handle: vi.fn() } }))
+vi.mock('electron', () => ({ app: { getAppPath: () => process.cwd(), isPackaged: true, getVersion: () => '0.8.0', getPath: () => '/nonexistent-desktop-test', isReady: () => true }, BrowserWindow: { getAllWindows: () => [] }, powerMonitor: { on: vi.fn(), removeListener: vi.fn() }, net: { fetch: vi.fn() }, ipcMain: { handle: vi.fn() } }))
 vi.mock('../src/main/update/update-policy', async importOriginal => ({ ...await importOriginal<object>(), supportsAutoUpdates: () => true }))
 
 /** The first configured mirror: where every check starts, and where a pin lands. */
@@ -70,6 +70,29 @@ it('holds an offered update until the user accepts it, and coalesces a second ch
   expect(mocks.updater.downloadUpdate).not.toHaveBeenCalled()
   await manager.downloadAvailableUpdate()
   expect(mocks.updater.downloadUpdate).toHaveBeenCalledTimes(1)
+})
+
+it.each(['ERR_CHECKSUM_MISMATCH', 'ETIMEDOUT', 'ERR_UPDATER_INVALID_SIGNATURE'])('requires another explicit download after %s and releases the download lock', async code => {
+  mocks.updater.checkForUpdates.mockImplementation(async () => {
+    mocks.handlers.get('update-available')!({ version: '0.9.0' })
+    return { updateInfo: { version: '0.9.0' } }
+  })
+  mocks.updater.downloadUpdate.mockRejectedValueOnce(Object.assign(new Error(code), { code }))
+  await manager.checkForUpdates(true)
+  expect((await manager.downloadAvailableUpdate()).phase).toBe('error')
+  await manager.installDownloadedUpdate()
+  expect(manager.getUpdateStatus().phase).toBe('error')
+  expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
+  await manager.checkForUpdates()
+  expect(manager.getUpdateStatus().phase).toBe('available')
+  expect(mocks.updater.downloadUpdate).toHaveBeenCalledTimes(1)
+  mocks.updater.downloadUpdate.mockImplementationOnce(async () => {
+    mocks.handlers.get('update-downloaded')!({ version: '0.9.0' })
+    return []
+  })
+  expect((await manager.downloadAvailableUpdate()).phase).toBe('downloaded')
+  expect(mocks.updater.downloadUpdate).toHaveBeenCalledTimes(2)
+  expect(mocks.updater.quitAndInstall).not.toHaveBeenCalled()
 })
 
 it('pins a history install onto the mirror that carries that version', async () => {

@@ -1,4 +1,5 @@
 import type { AvailableRelease } from '../../shared/contracts'
+import { versionIndexUrl, type DesktopUpdateConfig } from './update-config'
 
 export type { AvailableRelease }
 
@@ -15,8 +16,12 @@ const RELEASE_INDEX_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases
 
 const INDEX_TIMEOUT_MS = 8_000
 
-/** Release asset directory of one tag, as GitHub serves it. */
-export function archiveFeedUrl(version: string): string {
+/** Release asset directory of one tag, as GitHub serves it (or an explicit product archive config when supplied). */
+export function archiveFeedUrl(version: string, config?: Readonly<DesktopUpdateConfig>): string {
+  if (config !== undefined) {
+    if (!/^[0-9][a-zA-Z0-9.+-]*$/.test(version)) throw new Error('Invalid archive version')
+    return new URL(`archive/${version}/`, config.updatesBaseUrl).href
+  }
   return `https://github.com/${RELEASE_REPO}/releases/download/v${version.trim().replace(/^v/, '')}/`
 }
 
@@ -97,19 +102,6 @@ function comparePrerelease(left: string, right: string): -1 | 0 | 1 {
   return 0
 }
 
-function isRelease(value: unknown): value is AvailableRelease {
-  if (typeof value !== 'object' || value === null) return false
-  const record = value as Record<string, unknown>
-  return (
-    typeof record.version === 'string' &&
-    record.version.length > 0 &&
-    typeof record.tag === 'string' &&
-    record.tag.length > 0 &&
-    typeof record.archiveUrl === 'string' &&
-    record.archiveUrl.length > 0
-  )
-}
-
 /**
  * The releases one GitHub release index lists, in the shape the picker needs.
  * Drafts are not offered, and a tag that is not `v<semver>` is ignored.
@@ -137,21 +129,47 @@ export type VersionIndexRequest = (
   json(): Promise<unknown>
 }>
 
+function isRelease(value: unknown): value is AvailableRelease {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.version === 'string' &&
+    record.version.length > 0 &&
+    typeof record.tag === 'string' &&
+    record.tag.length > 0 &&
+    typeof record.archiveUrl === 'string' &&
+    record.archiveUrl.length > 0
+  )
+}
+
+function parseVersionIndex(raw: unknown, config: Readonly<DesktopUpdateConfig>): AvailableRelease[] {
+  if (typeof raw !== 'object' || raw === null) return []
+  const versions = (raw as { versions?: unknown }).versions
+  if (!Array.isArray(versions)) return []
+  return versions.filter(isRelease)
+    .filter(release => /^[0-9][a-zA-Z0-9.+-]*$/.test(release.version))
+    .map(release => ({ ...release, archiveUrl: archiveFeedUrl(release.version, config) }))
+}
+
 export async function fetchAvailableReleases(
   currentVersion: string,
-  fetchImpl: VersionIndexRequest = globalThis.fetch
+  fetchImpl: VersionIndexRequest = globalThis.fetch,
+  config?: Readonly<DesktopUpdateConfig>
 ): Promise<AvailableRelease[]> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), INDEX_TIMEOUT_MS)
   try {
-    const response = await fetchImpl(RELEASE_INDEX_URL, {
-      headers: { accept: 'application/vnd.github+json' },
-      signal: controller.signal
-    })
+    const response = config !== undefined
+      ? await fetchImpl(versionIndexUrl(config), { signal: controller.signal })
+      : await fetchImpl(RELEASE_INDEX_URL, {
+          headers: { accept: 'application/vnd.github+json' },
+          signal: controller.signal
+        })
     if (!response.ok) {
       throw new Error(`Version index request failed: ${response.status}`)
     }
-    const releases = parseReleaseIndex(await response.json())
+    const payload = await response.json()
+    const releases = config !== undefined ? parseVersionIndex(payload, config) : parseReleaseIndex(payload)
     return releases
       .filter((release) => compareVersions(release.version, currentVersion) < 0)
       .sort((a, b) => compareVersions(b.version, a.version))

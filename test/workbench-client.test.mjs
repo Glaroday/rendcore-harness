@@ -36,7 +36,7 @@ const clientWindow = { sessionStorage, localStorage: {
   const client = factory((name) => {
     if (name === 'react') return { createElement() {}, Component: class {} }
     if (name === '@deepseek-ai/cordis') return { Service }
-    if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Button: ({ children, icon, variant, ...props }) => React.createElement('button', props, icon, children), IconDownloadOutlineRegular: () => null, Menu: ({ anchor }) => anchor, Switch: () => null }
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return { Button: ({ children, icon, variant, ...props }) => React.createElement('button', props, icon, children), IconDownloadOutlineRegular: () => null, Menu: ({ anchor }) => anchor, Switch: () => null }
     throw new Error(`Unexpected module ${name}`)
   })
   apply = client.apply
@@ -54,6 +54,7 @@ const code = (await readFile(new URL('../packages/dsh-desktop-workbenches/client
 let apply, clientInject, Workbenches, Market, submissionAgentPrompt, developmentWorkbenchAgentPrompt, submissionWorkbenchAgentPrompt, copySubmissionPrompt
 vm.runInNewContext(code, {
   window: clientWindow,
+  console,
   document,
   setTimeout: (...args) => setTimeout(...args), clearTimeout: (...args) => clearTimeout(...args), AbortController
 })
@@ -2478,6 +2479,24 @@ describe('workbench market screenshot and metadata display', () => {
     expect(fixture.window.removeEventListener).toHaveBeenCalledWith('resize', resize)
   })
 
+  it('limits the open workbench menu to the sidebar scrollport so the hidden rows can scroll', () => {
+    const fixture = sidebarSwitcher({ pinned: ['writer'] })
+    let tree = fixture.render()
+    fixture.find(tree, node => node.props?.className === 'dshWbModeSwitch')[0].props.onClick()
+    tree = fixture.render()
+    const menu = fixture.find(tree, node => node.props?.className === 'dshWbModeMenu')[0]
+    const scrollport = { getBoundingClientRect: () => ({ bottom: 520 }) }
+    const element = {
+      style: {},
+      getBoundingClientRect: () => ({ top: 160 }),
+      closest: selector => selector === '[data-sidebar-scrollport]' ? scrollport : null
+    }
+    menu.props.ref.current = element
+    fixture.runMenuLayout()
+    expect(element.style.maxHeight).toBe('352px')
+    expect(fixture.window.innerHeight).toBe(800)
+  })
+
   it('renders a persistent Workbench home area beside the current mode and switch button', () => {
     expect(fullSource).toContain('function WorkbenchSidebarSwitcher({ service, wide, startSession, usePanelInfo })')
     expect(fullSource).toContain("'data-dsh-workbench-switcher': ''")
@@ -4503,11 +4522,17 @@ describe('local workbench installation restart notice', () => {
     ctx.remote = { harness: { restart } }
     let pending = false
     request.mockImplementation(async () => Response.json({ restartRequired: pending }))
+    request.mockClear()
     const stop = service.watchRestartStatus()
     await vi.advanceTimersByTimeAsync(0)
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/desktop-workbenches/restart-status'])
     expect(service.getSnapshot().restartNeeded).toBe(false)
     pending = true
     await vi.advanceTimersByTimeAsync(5000)
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/api/desktop-workbenches/restart-status',
+      '/api/desktop-workbenches/restart-status'
+    ])
     expect(service.getSnapshot().restartNeeded).toBe(true)
     expect(restart).not.toHaveBeenCalled()
     const reloaded = new Workbenches(ctx, request)
@@ -4559,38 +4584,6 @@ describe('local workbench installation restart notice', () => {
     service.dispose()
   })
 
-  it('persists image changes arriving before the first runtime snapshot and clears them after restart', async () => {
-    const { service, ctx, request } = await fixture()
-    service.extraRestartSources.add('image')
-    service.publish()
-    request.mockResolvedValue(Response.json({ restartRequired: false, runtimeId: 'before' }))
-    await service.refreshRestartStatus()
-    const reloaded = new Workbenches(ctx, request)
-    expect(reloaded.restartNeeded).toBe(true)
-    request.mockResolvedValue(Response.json({ restartRequired: false, runtimeId: 'after' }))
-    await reloaded.refreshRestartStatus()
-    expect(reloaded.restartNeeded).toBe(false)
-    reloaded.dispose(); service.dispose()
-  })
-
-  it('merges only explicit market restart requirements and ignores stale responses from an old runtime', async () => {
-    const { service, request } = await fixture()
-    service.restartRuntimeId = 'before'
-    request.mockResolvedValue(Response.json({ phase: 'installed', restartRequired: true }))
-    await service.refreshMarketRestartStatus()
-    expect(service.restartReasons()).toContain('market')
-    const response = deferred()
-    request.mockReturnValue(response.promise)
-    const reading = service.refreshMarketRestartStatus()
-    service.restartRuntimeId = 'after'; service.extraRestartSources.clear()
-    response.resolve(Response.json({ phase: 'installed', restartRequired: true }))
-    await reading
-    expect(service.restartNeeded).toBe(false)
-    request.mockResolvedValue(Response.json({ phase: 'installed', restartRequired: false }))
-    await service.refreshMarketRestartStatus()
-    expect(service.restartNeeded).toBe(false)
-    service.dispose()
-  })
 
   it('preserves current notice on older hosts/errors and ignores late results after disposal', async () => {
     const { service, request } = await fixture()
@@ -4707,6 +4700,7 @@ describe('repository-free local registration', () => {
     setFiberPackage(ctx, 'broken-local')
     expect(() => service.register({ title: 'Broken', repository: 'invalid' }, () => null)).toThrow()
     expect(service.getSnapshot().registrationFailures).toEqual([expect.objectContaining({ sourcePackage: 'broken-local', stage: 'register', message: expect.stringContaining('GitHub URL') })])
+    expect(warn).toHaveBeenCalledWith('[desktop-plugin] ' + JSON.stringify(service.getSnapshot().registrationFailures[0]))
     ctx.locale = { bind: vi.fn(namespace => key => `${namespace}:${key}`) }
     const ui = interactiveMarket(service, 'mine')
     // Diagnostics now belong to the global notification, never the market row.

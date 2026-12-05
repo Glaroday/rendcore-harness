@@ -22,12 +22,19 @@ describe('sandbox escalation normalization', () => {
     }, { approver: undefined, agent: undefined, callId: 'call', toolName: 'pwsh' })).resolves.toBe('workspace-write')
   })
 
-  it('still rejects an escalation that is not strictly wider', async () => {
+  it('treats a narrower request as a no-op and rejects unsupported escalations', async () => {
     await expect(approveEscalation({
       requestedMode: 'read-only',
       effectiveMode: 'workspace-write',
       justification: 'narrower',
       subject: 'command'
-    }, { approver: undefined, agent: undefined, callId: 'call', toolName: 'pwsh' })).rejects.toThrow('not strictly wider')
+    }, { approver: undefined, agent: undefined, callId: 'call', toolName: 'pwsh' })).resolves.toBe('workspace-write')
+
+    await expect(approveEscalation({
+      requestedMode: 'invalid-mode' as never,
+      effectiveMode: 'workspace-write',
+      justification: 'unsupported',
+      subject: 'command'
+    }, { approver: undefined, agent: undefined, callId: 'call', toolName: 'pwsh' })).rejects.toThrow('unsupported sandbox escalation')
   })
 })

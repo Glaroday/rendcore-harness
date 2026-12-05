@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const source = path.join(projectRoot, 'build', 'app-icon.png')
+const appIconSource = path.join(projectRoot, 'build', 'app-icon.png')
+const source = existsSync(appIconSource) ? appIconSource : path.join(projectRoot, 'build', 'icon.png')
 const lightSource = source
 const darkSource = source
 const destinationDirectory = path.join(
@@ -104,15 +106,17 @@ await writeFile(
     .replace('"short_name": "DSH"', '"short_name": "RendCore"')
 )
 
-const settingsModels = await readFile(settingsModelsPath, 'utf8')
-await writeFile(
-  settingsModelsPath,
-  settingsModels
-    .replaceAll('DeepSeek Harness', 'RendCore Harness')
-    .replaceAll('DSH plugin ecosystem', 'RendCore plugin ecosystem')
-    .replaceAll('DSH 插件生态', 'RendCore 插件生态'),
-  'utf8'
-)
+if (existsSync(settingsModelsPath)) {
+  const settingsModels = await readFile(settingsModelsPath, 'utf8')
+  await writeFile(
+    settingsModelsPath,
+    settingsModels
+      .replaceAll('DeepSeek Harness', 'RendCore Harness')
+      .replaceAll('DSH plugin ecosystem', 'RendCore plugin ecosystem')
+      .replaceAll('DSH 插件生态', 'RendCore 插件生态'),
+    'utf8'
+  )
+}
 
 console.log(`Installed RendCore Harness brand assets: ${[
   destination,

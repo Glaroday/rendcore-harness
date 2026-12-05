@@ -16,6 +16,7 @@ const MARK_ASPECT_RATIO = '480 / 276'
 export interface BootCoverOptions {
   document: Document
   locale: DesktopLocale
+  productName?: string
   stallMs?: number
   schedule?: (callback: () => void, delayMs: number) => number
   cancel?: (timer: number) => void
@@ -104,8 +105,7 @@ export function mountBootCover(href: string, options: BootCoverOptions): BootCov
     'color:#f3f4f6'
   ].join(';')
   const shadow = cover.attachShadow({ mode: 'open' })
-  // Matches build/splash.html. The outer visibility rule cannot enter this
-  // shadow tree, so the splash itself forces visibility.
+  // Matches build/splash.html: Cyber-Christmas LQY aurora, crystalline snowfall, and golden star.
   const style = doc.createElement('style')
   style.textContent = `
     :host, :host * { visibility: visible !important; }
@@ -120,8 +120,43 @@ export function mountBootCover(href: string, options: BootCoverOptions): BootCov
       gap:12px;
       padding:32px;
       text-align:center;
+      background:
+        radial-gradient(ellipse 75% 42% at 50% 12%, rgba(1, 210, 252, 0.14) 0%, rgba(0, 229, 160, 0.05) 45%, transparent 72%),
+        radial-gradient(circle at 66% 32%, rgba(255, 212, 121, 0.11) 0%, transparent 42%),
+        ${BACKGROUND};
     }
-    .markFrame { display:grid; place-items:center; width:100%; transform:translateY(-80px); }
+    .markFrame {
+      position:relative;
+      display:grid;
+      place-items:center;
+      width:100%;
+      transform:translateY(-80px);
+    }
+    .aura {
+      grid-area:1 / 1;
+      width:240px;
+      height:200px;
+      border-radius:50%;
+      background:
+        radial-gradient(circle at 46% 52%, rgba(1, 210, 252, 0.28) 0%, rgba(1, 210, 252, 0.08) 46%, transparent 72%),
+        radial-gradient(circle at 74% 26%, rgba(255, 212, 121, 0.22) 0%, transparent 48%);
+      filter:blur(18px);
+      animation:rcAura 4s ease-in-out infinite;
+      pointer-events:none;
+    }
+    .hud {
+      grid-area:1 / 1;
+      width:280px;
+      height:220px;
+      overflow:visible;
+      pointer-events:none;
+    }
+    .xmasStar { transform-origin:206px 52px; animation:rcStar 3.2s ease-in-out infinite; }
+    .flake1 { animation:rcFall 5.2s linear infinite; }
+    .flake2 { animation:rcFall 6.4s linear 1.8s infinite; }
+    .flake3 { animation:rcFall 4.8s linear 3.1s infinite; }
+    .ledA { animation:rcTwinkle 2.2s ease-in-out infinite; }
+    .ledB { animation:rcTwinkle 2.6s ease-in-out 0.9s infinite; }
     .mark {
       grid-area:1 / 1;
       width:min(${MARK_WIDTH_PX}px, 100%);
@@ -129,27 +164,94 @@ export function mountBootCover(href: string, options: BootCoverOptions): BootCov
       height:auto;
       display:block;
       object-fit:contain;
+      filter:drop-shadow(0 12px 24px rgba(0, 0, 0, 0.62)) drop-shadow(0 0 18px rgba(1, 210, 252, 0.26));
+      animation:rcFloat 4.4s ease-in-out infinite;
+    }
+    .progressTrack {
+      grid-area:1 / 1;
+      align-self:end;
+      transform:translateY(28px);
+      position:relative;
+      width:196px;
+      height:3px;
+      border-radius:999px;
+      background:rgba(255, 255, 255, 0.08);
+      overflow:hidden;
+      pointer-events:none;
+    }
+    .progressComet {
+      position:absolute;
+      top:0;
+      left:0;
+      width:74px;
+      height:100%;
+      border-radius:999px;
+      background:linear-gradient(90deg, transparent 0%, #01d2fc 38%, #ffd479 74%, #ffffff 92%, transparent 100%);
+      box-shadow:0 0 10px #01d2fc, 0 0 14px rgba(255, 212, 121, 0.55);
+      animation:rcComet 1.85s cubic-bezier(0.45, 0, 0.55, 1) infinite;
     }
     .startupCopy { position:absolute; display:grid; gap:12px; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
     :host([data-stalled]) .startupCopy {
-      top:calc(50% + 28px); left:32px; right:32px; width:auto; height:auto;
+      top:calc(50% + 44px); left:32px; right:32px; width:auto; height:auto;
       overflow:visible; clip-path:none;
     }
     h1 { margin:0; font-size:23px; font-weight:650; letter-spacing:-0.02em; }
     p { margin:-4px 0 0; color:#9ca0a8; font-size:13px; }
+    @keyframes rcAura { 0%, 100% { opacity:.68; transform:scale(.96); } 50% { opacity:1; transform:scale(1.06); } }
+    @keyframes rcStar { 0%, 100% { opacity:.82; transform:scale(.95); } 50% { opacity:1; transform:scale(1.22); } }
+    @keyframes rcFall { 0% { opacity:0; transform:translateY(-26px); } 18% { opacity:.85; } 85% { opacity:.7; } 100% { opacity:0; transform:translateY(52px); } }
+    @keyframes rcTwinkle { 0%, 100% { opacity:.32; } 50% { opacity:1; } }
+    @keyframes rcFloat { 0%, 100% { transform:translateY(0); } 50% { transform:translateY(-3.5px); } }
+    @keyframes rcComet { 0% { transform:translateX(-80px); } 100% { transform:translateX(208px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .aura, .xmasStar, .flake1, .flake2, .flake3, .ledA, .ledB, .mark, .progressComet { animation:none !important; }
+      .progressComet { width:100%; transform:none; opacity:.65; }
+    }
   `
   const panel = doc.createElement('div')
   panel.className = 'panel'
   const markFrame = doc.createElement('div')
   markFrame.className = 'markFrame'
   markFrame.setAttribute('aria-hidden', 'true')
+  const aura = doc.createElement('div')
+  aura.className = 'aura'
+  const svgNs = 'http://www.w3.org/2000/svg'
+  const hud = doc.createElementNS(svgNs, 'svg')
+  hud.setAttribute('class', 'hud')
+  hud.setAttribute('viewBox', '0 0 280 220')
+  hud.setAttribute('fill', 'none')
+  hud.innerHTML = [
+    '<g class="flake1" stroke="#eaf8ff" stroke-width="1" stroke-linecap="round">',
+    '<path d="M 48 38 V 50 M 42.8 41 L 53.2 47 M 53.2 41 L 42.8 47"/>',
+    '<path d="M 236 72 V 82 M 231.7 74.5 L 240.3 79.5 M 240.3 74.5 L 231.7 79.5" stroke="#01d2fc"/>',
+    '</g>',
+    '<g class="flake2" stroke="#ffd479" stroke-width="1" stroke-linecap="round">',
+    '<path d="M 74 128 V 138 M 69.7 130.5 L 78.3 135.5 M 78.3 130.5 L 69.7 135.5"/>',
+    '<path d="M 218 144 V 154 M 213.7 146.5 L 222.3 151.5 M 222.3 146.5 L 213.7 151.5" stroke="#eaf8ff"/>',
+    '</g>',
+    '<g class="flake3" stroke="#01d2fc" stroke-width="1" stroke-linecap="round">',
+    '<path d="M 102 28 V 36 M 98.5 30 L 105.5 34 M 105.5 30 L 98.5 34"/>',
+    '</g>',
+    '<circle class="ledA" cx="84" cy="76" r="2.2" fill="#ffd479"/>',
+    '<circle class="ledB" cx="196" cy="144" r="2.2" fill="#ff4769"/>',
+    '<circle class="ledA" cx="92" cy="148" r="2" fill="#01d2fc"/>',
+    '<g class="xmasStar">',
+    '<path d="M 206 38 L 209 49 L 220 52 L 209 55 L 206 66 L 203 55 L 192 52 L 203 49 Z" fill="#ffd479"/>',
+    '<circle cx="206" cy="52" r="2.6" fill="#ffffff"/>',
+    '</g>'
+  ].join('')
   const mark = doc.createElement('img')
   mark.className = 'mark'
   mark.alt = ''
   mark.src = BOOT_COVER_MARK_URL
   mark.width = 480
   mark.height = 276
-  markFrame.append(mark)
+  const progressTrack = doc.createElement('div')
+  progressTrack.className = 'progressTrack'
+  const progressComet = doc.createElement('div')
+  progressComet.className = 'progressComet'
+  progressTrack.append(progressComet)
+  markFrame.append(aura, mark, hud, progressTrack)
   const copy = doc.createElement('div')
   copy.className = 'startupCopy'
   const title = doc.createElement('h1')
@@ -157,7 +259,7 @@ export function mountBootCover(href: string, options: BootCoverOptions): BootCov
   const relabel = (): void => {
     const active = desktopLocale(doc.documentElement?.lang) ?? locale
     const stalled = cover.hasAttribute('data-stalled')
-    title.textContent = updateText(active, stalled ? 'stalled' : 'starting')
+    title.textContent = updateText(active, stalled ? 'stalled' : 'starting', { app: options.productName ?? 'RendCore Harness' })
     status.textContent = updateText(active, stalled ? 'stillLoading' : 'firstLaunch')
   }
   relabel()

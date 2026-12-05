@@ -34,11 +34,9 @@ export function bundledHarnessVersion(appPath: string): string | undefined {
 export function aboutDetail(
   desktopVersion: string,
   harnessVersion: string | undefined,
-  locale: DesktopLocale
+  locale: DesktopLocale,
+  productName = 'RendCore Harness'
 ): string {
-  const harness = harnessVersion ?? (locale === 'zh' ? '未知' : 'Unknown')
-  if (locale === 'zh') {
-    return `RendCore Harness 版本：${desktopVersion}\n内置 Harness 版本：${harness}\n\nHarness 随 RendCore Harness 更新。`
-  }
-  return `RendCore Harness version: ${desktopVersion}\nBundled Harness version: ${harness}\n\nHarness is updated with RendCore Harness.`
+  const harness = harnessVersion ?? updateText(locale, 'unknown')
+  return `${updateText(locale, 'desktopVersion', { version: desktopVersion, app: productName })}\n${updateText(locale, 'harnessVersion', { version: harness })}\n\n${updateText(locale, 'harnessUpdated', { app: productName })}`
 }

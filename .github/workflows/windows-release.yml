@@ -24,6 +24,13 @@ jobs:
         shell: pwsh
         run: npm version --no-git-tag-version --allow-same-version "${{ github.ref_name }}"
       - run: npm ci
+      - name: Install pinned Windows CUA build SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.404
+      - name: Prepare same-version Windows CUA native payload
+        shell: pwsh
+        run: npm run cua:windows:prepare
       - run: npm test
       - run: npm run typecheck
       - name: Build Windows release package

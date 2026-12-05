@@ -1,7 +1,14 @@
 import type { RendCoreUpstreamStatus } from '../../shared/rendcore-upstreams'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http'
-import { isKeyFilteredCatalog, parseCapabilities, toOpenAIModelList } from './rendcore-capabilities'
+import {
+  isKeyFilteredCatalog,
+  mergeUnconfiguredGatewayModels,
+  parseCapabilities,
+  parseGatewayModelIds,
+  parseUnconfiguredCapabilities,
+  toOpenAIModelList
+} from './rendcore-capabilities'
 
 export const RENDCORE_API_ENDPOINTS = [
   'http://8.138.248.191:18036/v1',
@@ -21,8 +28,18 @@ const RENDCORE_CATALOG_BY_ENDPOINT: Readonly<Record<string, string>> = {
   [RENDCORE_API_ENDPOINTS[2]]: RENDCORE_CATALOG_ENDPOINTS[2]
 }
 
+const RENDCORE_ENDPOINT_BY_CATALOG: Readonly<Record<string, string>> = {
+  [RENDCORE_CATALOG_ENDPOINTS[0]]: RENDCORE_API_ENDPOINTS[0],
+  [RENDCORE_CATALOG_ENDPOINTS[1]]: RENDCORE_API_ENDPOINTS[1],
+  [RENDCORE_CATALOG_ENDPOINTS[2]]: RENDCORE_API_ENDPOINTS[2]
+}
+
 export function rendcoreCatalogEndpointFor(endpoint: string): string | undefined {
   return RENDCORE_CATALOG_BY_ENDPOINT[endpoint]
+}
+
+export function rendcoreApiEndpointForCatalog(catalogURL: string): string | undefined {
+  return RENDCORE_ENDPOINT_BY_CATALOG[catalogURL]
 }
 
 export function orderedRendCoreCatalogEndpoints(preferredEndpoint?: string): string[] {
@@ -30,6 +47,14 @@ export function orderedRendCoreCatalogEndpoints(preferredEndpoint?: string): str
   return preferredCatalog
     ? [preferredCatalog, ...RENDCORE_CATALOG_ENDPOINTS.filter(url => url !== preferredCatalog)]
     : [...RENDCORE_CATALOG_ENDPOINTS]
+}
+
+export function orderedRendCoreApiEndpoints(preferredEndpoint?: string, matchedCatalogURL?: string): string[] {
+  const first = (matchedCatalogURL ? rendcoreApiEndpointForCatalog(matchedCatalogURL) : undefined)
+    ?? (preferredEndpoint && (RENDCORE_API_ENDPOINTS as readonly string[]).includes(preferredEndpoint) ? preferredEndpoint : undefined)
+  return first
+    ? [first, ...RENDCORE_API_ENDPOINTS.filter(url => url !== first)]
+    : [...RENDCORE_API_ENDPOINTS]
 }
 
 export interface RendCoreGateway {
@@ -109,7 +134,26 @@ async function fetchCatalogModelsResponse(
         continue
       }
       const payload: unknown = await reply.json()
-      const models = parseCapabilities(payload)
+      const configured = parseCapabilities(payload)
+      const unconfigured = parseUnconfiguredCapabilities(payload)
+      let models = configured
+      if (unconfigured.length > 0) {
+        try {
+          const gatewayReply = await fetch(`${endpoint}/models`, {
+            headers: { Authorization: authorization, Accept: 'application/json' },
+            redirect: 'error',
+            signal
+          })
+          if (gatewayReply.ok) {
+            const gatewayIds = parseGatewayModelIds(await gatewayReply.json())
+            models = mergeUnconfiguredGatewayModels(configured, unconfigured, gatewayIds).models
+          } else {
+            await gatewayReply.body?.cancel()
+          }
+        } catch {
+          if (shutdown.aborted) return undefined
+        }
+      }
       if (models.length > 0 || isKeyFilteredCatalog(payload)) {
         return { status: 200, body: JSON.stringify(toOpenAIModelList(models)) }
       }

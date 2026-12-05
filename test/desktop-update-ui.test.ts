@@ -63,6 +63,21 @@ afterEach(() => {
 const status = (phase: UpdateStatus['phase'], extra: Partial<UpdateStatus> = {}): UpdateStatus => ({ phase, currentVersion: '1.0.0', manual: true, presentationId: 7, ...extra })
 
 describe('desktop update presentation at the IPC boundary', () => {
+  it('renders the window identity in update and About dialogs', async () => {
+    const arg = '--dsh-product-name=' + encodeURIComponent('Product $& <Dev>')
+    process.argv.push(arg)
+    try {
+      const ui = await mount(Promise.resolve(status('idle', { manual: false })))
+      ui.emit(status('up-to-date', { locale: 'en', presentationId: 8 }))
+      expect(ui.shadow.querySelector('.title')?.textContent).toBe('Product $& <Dev> v1.0.0')
+      expect(ui.shadow.querySelector('[role=dialog]')?.getAttribute('aria-label')).toContain('Product $& <Dev>')
+      ui.showAbout()
+      expect(ui.aboutShadow.querySelector('.about-card')?.textContent).toContain('Product $& <Dev>')
+      expect(ui.aboutShadow.querySelector('.about-card')?.textContent).toContain('Harness')
+    } finally {
+      process.argv.splice(process.argv.indexOf(arg), 1)
+    }
+  })
   it('defers an automatic update offer until all workbench notices close without dismissing the release', async () => {
     const ui = await mount(Promise.resolve(status('available', { manual: false, availableVersion: '1.1.0' })))
     const notice = document.createElement('aside')
@@ -106,9 +121,9 @@ describe('desktop update presentation at the IPC boundary', () => {
     expect(ui.shadow.querySelector('.primary')?.textContent).toBe('更新')
     ui.showAbout()
     ipc.handlers.get('desktop:ui-locale')?.({}, 'fr')
-    expect(ui.aboutShadow.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('À propos de DSH Desktop')
+    expect(ui.aboutShadow.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('À propos de RendCore Harness')
     expect(ui.aboutShadow.querySelector('.version-switch')?.textContent).toBe('Changer de version')
-    expect(ui.aboutShadow.querySelector('.tooltip')?.textContent).toBe('Harness est mis à jour avec DSH Desktop.')
+    expect(ui.aboutShadow.querySelector('.tooltip')?.textContent).toBe('Harness est mis à jour avec RendCore Harness.')
   })
   it('translates a missing Harness version at render time when About changes language', async () => {
     const ui = await mount(Promise.resolve(status('idle', { manual: false })))
@@ -189,6 +204,54 @@ describe('desktop update presentation at the IPC boundary', () => {
     expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(false)
     ui.emit(status('downloading', { manual: false, source, availableVersion: '1.1.0', percent: 25 }))
     expect(ui.shadow.querySelector('[role="dialog"]')).not.toBeNull()
+  })
+
+  it('closes the manual check dialog on update and continues in the corner card', async () => {
+    const ui = await mount(Promise.resolve(status('idle', { manual: false })))
+    document.getElementById('origin')?.focus()
+    ipc.invoke.mockImplementation(async channel => {
+      if (channel !== 'updates:download') return undefined
+      await Promise.resolve()
+      ui.emit(status('downloading', { locale: 'zh', presentationId: 8, availableVersion: '1.1.0', percent: 12 }))
+      return undefined
+    })
+    ui.emit(status('checking', { locale: 'zh', presentationId: 8 }))
+    ui.emit(status('available', { locale: 'zh', presentationId: 8, availableVersion: '1.1.0' }))
+    expect(ui.shadow.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(false)
+    ui.shadow.querySelector<HTMLButtonElement>('.primary')?.click()
+    expect(ui.shadow.querySelector('[role="dialog"]')).toBeNull()
+    expect(ui.shadow.querySelector('[role="status"]')?.textContent).toContain('0%')
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(true)
+    expect(ui.host.style.right).toBe('20px')
+    expect(ui.host.style.bottom).toBe('20px')
+    expect(document.activeElement?.id).toBe('origin')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ui.shadow.querySelector('[role="dialog"]')).toBeNull()
+    expect(ui.shadow.querySelector('[role="status"]')?.textContent).toContain('12%')
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(true)
+    ui.emit(status('downloaded', { locale: 'zh', presentationId: 8, availableVersion: '1.1.0' }))
+    expect(ui.shadow.querySelector('[role="dialog"]')).toBeNull()
+    expect(ui.shadow.querySelector('[role="status"]')?.textContent).toContain('重新启动并安装')
+    expect(ui.host.style.right).toBe('20px')
+    expect(ui.host.style.bottom).toBe('20px')
+  })
+
+  it('returns a failed manual download to the centered error dialog', async () => {
+    const ui = await mount(Promise.resolve(status('idle', { manual: false })))
+    ipc.invoke.mockImplementation(async channel => {
+      if (channel === 'updates:download') throw new Error('Download connection interrupted')
+      return undefined
+    })
+    ui.emit(status('available', { presentationId: 8, availableVersion: '1.1.0' }))
+    ui.shadow.querySelector<HTMLButtonElement>('.primary')?.click()
+    await Promise.resolve()
+    await Promise.resolve()
+    const dialog = ui.shadow.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('Download connection interrupted')
+    expect(ui.host.hasAttribute('data-dsh-update-corner-visible')).toBe(false)
+    expect(ui.shadow.querySelector('[role="status"]')).toBeNull()
   })
 
   it.each(['available', 'downloading', 'downloaded'] as const)('retains a historical manual %s update as a corner notification across same-ID progress', async phase => {

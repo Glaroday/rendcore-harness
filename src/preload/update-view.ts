@@ -59,8 +59,7 @@ export function updateHeadline(status: UpdateStatus, locale: UpdateLocale): Upda
   }
 }
 
-export function updateMessage(status: UpdateStatus, locale: UpdateLocale): string {
-  const zh = locale === 'zh'
+export function updateMessage(status: UpdateStatus, locale: UpdateLocale, productName = 'RendCore Harness'): string {
   const version = status.availableVersion ? ` ${status.availableVersion}` : ''
   const percent = Math.round(status.percent ?? 0)
   if (status.downgrade && status.availableVersion) {
@@ -68,26 +67,14 @@ export function updateMessage(status: UpdateStatus, locale: UpdateLocale): strin
     return updateText(locale, key, { version: status.availableVersion }) + (status.phase === 'downloading' ? ` (${percent}%)` : '')
   }
   switch (status.phase) {
-    case 'checking':
-      return zh ? '正在检查更新…' : 'Checking for updates…'
-    case 'available':
-      return zh
-        ? `发现新版本${version}，是否更新？`
-        : `RendCore Harness${version} is available. Update now?`
-    case 'downloading': {
-      const percent = Math.round(status.percent ?? 0)
-      return zh ? `正在下载更新 ${percent}%` : `Downloading update ${percent}%`
-    }
-    case 'downloaded':
-      return zh ? `RendCore Harness${version} 已下载完成` : `RendCore Harness${version} is ready to install`
-    case 'up-to-date':
-      return zh ? 'RendCore Harness 已是最新版本' : 'RendCore Harness is up to date'
-    case 'unsupported':
-      return zh ? '当前版本不支持自动更新' : 'Automatic updates are unavailable in this build'
-    case 'error':
-      return zh ? '无法检查或下载更新' : 'Unable to check for or download updates'
-    case 'idle':
-      return ''
+    case 'checking': return updateText(locale, 'checking') + '…'
+    case 'available': return updateText(locale, 'askUpdate', { version, app: productName })
+    case 'downloading': return updateText(locale, 'downloading') + ` ${percent}%`
+    case 'downloaded': return updateText(locale, 'downloaded', { version, app: productName })
+    case 'up-to-date': return updateText(locale, 'appLatest', { app: productName })
+    case 'unsupported': return updateText(locale, 'buildUnsupported')
+    case 'error': return updateText(locale, 'unable').replace(/[。.]$/, '')
+    case 'idle': return ''
   }
 }
 

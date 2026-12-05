@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
 
     const React = require('react')
-    const { BrandWordmark, FishLogo, MenuItemButton, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { BrandWordmark, MenuItemButton, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const LIGHT_LOGO_URL = '/dsh-desktop-logo-light.png'
     const DARK_LOGO_URL = '/dsh-desktop-logo-dark.png'
     const STYLE_ID = 'dsh-desktop-client-ui-style'
@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
       if (document.getElementById?.(STYLE_ID)) return
       const style = document.createElement('style')
       style.id = STYLE_ID
-      style.dataset.plugin = 'dsh-desktop-client-ui'
+      if (style.dataset) style.dataset.plugin = 'dsh-desktop-client-ui'
       style.textContent = `
         .dshDesktopBrandDark{display:none}
         body[data-ds-dark-theme] .dshDesktopBrandLight{display:none}
@@ -24,7 +24,6 @@ window.__ModuleLoader__.load({
       `
       document.head.appendChild(style)
     }
-
 
 
     // Small presentation-only primitives shared by PPT and native Office templates.
@@ -150,30 +149,6 @@ window.__ModuleLoader__.load({
         height: props?.size ?? 34,
         style: { objectFit: 'contain' }
       })
-    }
-
-    function OpenUnpreviewableFile({ absolutePath, openWorkspacePath, t }) {
-      const [error, setError] = React.useState('')
-      const label = t('openLocal')
-      return React.createElement(
-        React.Fragment,
-        null,
-        React.createElement('button', {
-          type: 'button',
-          'data-textpreview-open-local': true,
-          onClick: () => {
-            setError('')
-            // Archive utilities may extract and close without a visible window.
-            const request = /\.(zip|7z|rar|tar|gz|tgz|bz2)$/i.test(absolutePath)
-              ? { path: absolutePath, action: 'reveal' }
-              : { path: absolutePath }
-            void openWorkspacePath(request).catch((reason) => {
-              setError(reason instanceof Error ? reason.message : String(reason))
-            })
-          }
-        }, label),
-        error && React.createElement('span', { role: 'alert' }, error)
-      )
     }
 
     function DeleteSessionMenuItem({ sessionId, displayTitle, useMenuOpenState, deleteSession, t }) {
@@ -388,7 +363,7 @@ window.__ModuleLoader__.load({
       }))
       const bridge = window.dshDesktop
       if (typeof bridge?.getRepairDraft === 'function') ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'desktop-repair-draft' }, RepairDraft))
-      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('sidebar.settings.action', () => ctx.slots.register({ name: 'sidebar.settings.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
+      if (typeof bridge?.openRepairAgent === 'function' || typeof bridge?.openMobilePairing === 'function') ctx.slots.inject('settings.launcher.action', () => ctx.slots.register({ name: 'settings.launcher.action', id: 'desktop-utilities', locale: REPAIR_NS, inject: () => ({ t: ctx.locale.bind(REPAIR_NS) }) }, DesktopUtilityActions))
     }
 
     const UPSTREAM_NS = 'dsh-desktop-rendcore-upstreams'
@@ -818,6 +793,11 @@ window.__ModuleLoader__.load({
         style.id = id
         style.textContent = `${templateControlsCss}
           [data-dsh-sidebar-brand-identity] { display:none !important; }
+          /* Match the menu tint over an opaque base so scrolling rows cannot show through. */
+          [data-menu-material="translucent"] > [id$="-models"] > [data-menu-group] > [data-menu-group-heading][data-stuck] {
+            background: linear-gradient(var(--dsw-menu-surface-fill), var(--dsw-menu-surface-fill)),
+              var(--dsw-alias-bg-base);
+          }
           /* Third-party plugins (dshmarket, dsh-better-sidebar) draw custom icons via ::before on settings nav rows
              and expect the fallback gear to disappear. rc.4's official sidebar no longer uses a navIcon class;
              keep both the old span wrapper and a direct svg so either structure stays hidden. */
@@ -826,28 +806,15 @@ window.__ModuleLoader__.load({
           [data-dsh-better-sidebar-settings-nav] span[class*="navIcon"],
           [data-dsh-better-sidebar-settings-nav] svg { display:none !important; }
           :root { --dsh-page-title-top-spacing:56px; }
-          /* Keep Desktop actions beside Settings, without relocating other slot contributions. */
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) {
-            display:flex; flex-direction:row; align-items:center; gap:4px;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) > [data-dsh-sidebar-settings-content] {
-            flex:1; min-width:0;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities]) > [data-dsh-sidebar-settings-actions] {
-            display:flex; flex:none; flex-wrap:nowrap; align-items:center; gap:2px;
-          }
-          [data-dsh-sidebar-settings]:has([data-dsh-desktop-utilities][data-wide="false"]) {
-            flex-direction:column;
-          }
           /* Utilities own their button layout; leave other contributions unconstrained. */
           [data-dsh-desktop-utilities] {
-            position:relative; display:flex; align-items:center; flex-wrap:nowrap; gap:2px; padding:0;
+            display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:4px; padding:4px;
           }
-          [data-dsh-desktop-utilities][data-wide="false"] { justify-content:center; }
+          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; padding-inline:0; }
           [data-dsh-desktop-utilities] button {
             box-sizing:border-box; appearance:none; -webkit-appearance:none;
             display:inline-flex; align-items:center; justify-content:center; flex:none;
-            width:28px; height:30px; padding:0; border:0; border-radius:8px;
+            width:32px; height:32px; padding:0; border:0; border-radius:8px;
             background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; cursor:pointer;
           }
           [data-dsh-desktop-utilities] button:hover:not(:disabled) {
@@ -858,7 +825,7 @@ window.__ModuleLoader__.load({
           }
           [data-dsh-desktop-utilities] button:disabled { opacity:.5; cursor:wait; }
           [data-dsh-desktop-utilities] [role=alert] {
-            position:absolute; right:0; bottom:100%; width:150px; overflow-wrap:anywhere; font-size:12px; background:var(--dsw-alias-bg-layer-1); z-index:1;
+            flex-basis:100%; min-width:0; overflow-wrap:anywhere; font-size:12px;
             color:var(--dsw-alias-label-primary);
           }
           /* Top-level page titles align with the sidebar brand row. Keep

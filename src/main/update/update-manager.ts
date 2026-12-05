@@ -2,7 +2,6 @@ import type { DesktopLocale } from '../../shared/desktop-locale'
 import { encodePopupNotesMetadata } from '../../shared/update-release-notes'
 import { join } from 'node:path'
 import { ApplicationRollback, type ApplicationRollbackStatus } from './application-rollback'
-import { checkDesktopUpdate } from '../desktop-service'
 import { isPrereleaseVersion, isVersion } from '../desktop-service/service'
 import { app, BrowserWindow, ipcMain, net, powerMonitor } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -41,6 +40,8 @@ import {
   versionFeedUrl,
   type VersionIndexRequest
 } from './version-catalog'
+import { UpdateHttpExecutor } from './http-executor'
+import { setUpdateHttpExecutor } from './upstream-api'
 
 const { autoUpdater } = electronUpdater
 
@@ -289,10 +290,13 @@ export async function checkForUpdates(manual = false, source: UpdateStatus['sour
         return
       }
     } catch (error) {
+      // A synchronous metadata failure must release the lock after its promise is assigned.
+      await Promise.resolve()
       transition({ type: 'error', message: errorMessage(error) })
     } finally {
       checkPromise = undefined
-    }  })()
+    }
+  })()
   await checkPromise
 
   return getUpdateStatus()
@@ -370,6 +374,7 @@ async function installSpecificVersionOwned(version: unknown, owner?: symbol): Pr
         transition({ type: 'error', message: '在更新源未找到该版本' })
       }
     } catch (error) {
+      await Promise.resolve()
       transition({ type: 'error', message: errorMessage(error) })
     } finally {
       checkPromise = undefined
@@ -434,6 +439,9 @@ export function stopUpdateManager(): void {
 }
 
 function configureUpdater(): void {
+  setUpdateHttpExecutor(autoUpdater, new UpdateHttpExecutor(undefined, (authInfo, callback) => {
+    autoUpdater.emit('login', authInfo, callback)
+  }))
   updateFeedConfig = readUpdateFeedConfig(app.getPath('userData'))
   configureFirstFeed(false)
   // The download is ours to start: an update the user skipped should not be
@@ -459,7 +467,10 @@ function configureUpdater(): void {
       transition({ type: 'error', message: 'Update archive does not match the selected version' })
       return
     }
-    if (!shouldOfferUpdate(info.version, currentSkippedVersion(), manualCheck)) {
+    if (selectedUpdateVersion === undefined && isVersion(info.version)) {
+      selectedUpdateVersion = info.version
+    }
+    if (!shouldOfferUpdate(info.version, currentSkippedVersion(), manualCheck || manualCheckRequested)) {
       console.info('[updater] skipping', info.version, 'at the user’s request')
       transition({ type: 'reset' })
       return

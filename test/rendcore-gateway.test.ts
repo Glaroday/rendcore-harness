@@ -201,4 +201,63 @@ describe('RendCore automatic API routing', () => {
     const j2 = await r2.json() as { data: Array<{ id: string }> }
     expect(j2.data.map(row => row.id)).toEqual(['gpt-6.1-sol'])
   })
+
+  it('merges configured:false 8600 models confirmed by upstream /v1/models in GET /models', async () => {
+    const apiEndpoint = await upstream((req, res) => {
+      if (req.url === '/v1/models') {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({
+          object: 'list',
+          data: [
+            { id: 'gpt-6.1-sol', object: 'model' },
+            { id: 'glm-5.4', object: 'model' }
+          ]
+        }))
+        return
+      }
+      res.writeHead(404); res.end()
+    })
+    const catalogEndpoint = await upstream((_req, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        stats: { key_filtered: true },
+        models: [
+          { id: 'gpt-6.1-sol', configured: true, context: 1050000, max_output: 128000, input_modalities: ['text', 'image'] },
+          { id: 'glm-5.4', configured: false },
+          { id: 'not-on-gateway', configured: false }
+        ]
+      }))
+    })
+    const catalogURL = `${catalogEndpoint.replace(/\/v1$/, '')}/api/models`
+    const bridge = await startRendCoreGateway({
+      endpoints: [apiEndpoint],
+      catalogEndpoints: { [apiEndpoint]: catalogURL },
+      probeTimeoutMs: 150
+    })
+    cleanup.push(() => bridge.close())
+
+    const reply = await fetch(`${bridge.baseURL}/models`, { headers: auth })
+    expect(reply.status).toBe(200)
+    expect(await reply.json()).toEqual({
+      object: 'list',
+      data: [
+        {
+          id: 'gpt-6.1-sol',
+          object: 'model',
+          name: 'gpt-6.1-sol',
+          contextWindow: 1050000,
+          maxTokens: 128000,
+          architecture: { input_modalities: ['text', 'image'] }
+        },
+        {
+          id: 'glm-5.4',
+          object: 'model',
+          name: 'glm-5.4',
+          contextWindow: 1_000_000,
+          maxTokens: 128_000,
+          architecture: { input_modalities: ['text', 'image'] }
+        }
+      ]
+    })
+  })
 })

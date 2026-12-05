@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 const sourceRoot = join(import.meta.dirname, '..')
@@ -9,7 +10,7 @@ describe('main window title', () => {
     const source = await readFile(join(sourceRoot, 'src/main/shell/app.ts'), 'utf8')
     const chrome = await readFile(join(sourceRoot, 'src/main/shell/window-chrome.ts'), 'utf8')
 
-    expect(source).toContain('...desktopWindowChrome(process.platform, nativeTheme.shouldUseDarkColors)')
+    expect(source).toContain('...desktopWindowChrome(process.platform, true)')
     expect(source).toContain('title: app.getName()')
     expect(source).toContain('window.setTitle(app.getName())')
     expect(source).toContain('window.setMenuBarVisibility(false)')
@@ -25,6 +26,14 @@ describe('main window title', () => {
   it('does not give the startup page an empty document title', async () => {
     const splash = await readFile(join(sourceRoot, 'build/splash.html'), 'utf8')
 
-    expect(splash).toContain('<title>DSH Desktop</title>')
+    expect(splash).toContain('<title>RendCore Harness</title>')
+    const scripts = [...splash.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    const script = scripts.at(-1)?.[1]
+    expect(script).toBeDefined()
+    const main = { label: '', setAttribute(_name: string, value: string) { this.label = value } }
+    const document = { title: '', querySelector: () => main }
+    runInNewContext(script ?? '', { URLSearchParams, location: { search: '?productName=BISHENG%20%3CDev%3E' }, document })
+    expect(document.title).toBe('BISHENG <Dev>')
+    expect(main.label).toBe('BISHENG <Dev>')
   })
 })

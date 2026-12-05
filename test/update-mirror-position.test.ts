@@ -19,6 +19,18 @@ describe('update mirror placement', () => {
     placeUpdateMirrorButton(area, button)
     expect(button.parentElement).toBe(replacement)
   })
+  it('places the button inside desktop utilities or triggerRow in v0.15.0+ layout', () => {
+    const area = document.createElement('div')
+    area.innerHTML = '<div class="VOzbGW_triggerRow"><button class="VOzbGW_trigger">设置</button><div data-dsh-desktop-utilities data-wide="true"><button data-dsh-repair-entry></button><button data-dsh-mobile-entry></button></div></div>'
+    const button = document.createElement('button')
+    placeUpdateMirrorButton(area, button)
+    expect(button.parentElement).toBe(area.querySelector('[data-dsh-desktop-utilities]'))
+
+    const rowOnly = document.createElement('div')
+    rowOnly.innerHTML = '<div class="VOzbGW_triggerRow"><button class="VOzbGW_trigger">设置</button></div>'
+    placeUpdateMirrorButton(rowOnly, button)
+    expect(button.parentElement).toBe(rowOnly.querySelector('.VOzbGW_triggerRow'))
+  })
   it('falls back to the settings row and uses no absolute positioning', () => {
     const area = document.createElement('div')
     const button = document.createElement('button')

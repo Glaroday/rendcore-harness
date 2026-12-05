@@ -5,6 +5,7 @@ import { parse, stringify } from 'yaml'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { RendCoreModelRefreshResult } from '../../shared/rendcore-upstreams'
 import {
+  orderedRendCoreApiEndpoints,
   orderedRendCoreCatalogEndpoints,
   RENDCORE_API_ENDPOINTS,
   RENDCORE_CAPABILITIES_ENDPOINT
@@ -12,12 +13,15 @@ import {
 import {
   arrayOfStrings,
   clampMaxTokens,
-  DEFAULT_INPUT,
+  fallbackRendCoreModel,
   isImageGenerationOnly,
   isKeyFilteredCatalog,
+  mergeUnconfiguredGatewayModels,
   objectValue,
   parseCapabilities,
+  parseGatewayModelIds,
   parseReasoning,
+  parseUnconfiguredCapabilities,
   positiveInteger,
   resolveInput,
   statedInput,
@@ -51,6 +55,7 @@ interface CatalogResult {
 export interface PrepareCatalogOptions {
   preferredEndpoint?: string
   catalogEndpoints?: readonly string[]
+  apiEndpoints?: readonly string[]
   fallbackApiKey?: string
   baseURL?: string
 }
@@ -61,6 +66,8 @@ async function fetchFromCatalogEndpoints(
   log: (line: string) => void
 ): Promise<{
   models: RendCoreModel[]
+  unconfigured: RendCoreModel[]
+  matchedCatalogURL?: string
   source?: 'online' | 'capabilities'
   keyFilteredEmpty: boolean
   rejectedStatus?: number
@@ -74,24 +81,53 @@ async function fetchFromCatalogEndpoints(
       lastError = result.error
       log(`[desktop] RendCore capability discovery failed (${catalogURL}): ${result.error}`)
       if (result.status === 401 || result.status === 403) {
-        return { models: [], keyFilteredEmpty: false, rejectedStatus: result.status, lastError: result.error }
+        return { models: [], unconfigured: [], keyFilteredEmpty: false, rejectedStatus: result.status, lastError: result.error }
       }
       continue
     }
     const parsed = parseCapabilities(result.payload)
-    if (parsed.length > 0) {
+    const unconfigured = parseUnconfiguredCapabilities(result.payload)
+    if (parsed.length > 0 || (unconfigured.length > 0 && apiKey)) {
       return {
         models: parsed,
+        unconfigured,
+        matchedCatalogURL: catalogURL,
         source: apiKey ? 'online' : 'capabilities',
-        keyFilteredEmpty: false
+        keyFilteredEmpty: parsed.length === 0 && isKeyFilteredCatalog(result.payload)
       }
     }
     if (isKeyFilteredCatalog(result.payload)) {
       log(`[desktop] RendCore catalog (${catalogURL}) returned 0 available chat models for this key`)
-      return { models: [], keyFilteredEmpty: true }
+      return { models: [], unconfigured: [], matchedCatalogURL: catalogURL, keyFilteredEmpty: true }
     }
   }
-  return { models: [], keyFilteredEmpty: false, lastError }
+  return { models: [], unconfigured: [], keyFilteredEmpty: false, lastError }
+}
+
+async function mergeConfirmedUnconfiguredModels(
+  configured: RendCoreModel[],
+  unconfigured: readonly RendCoreModel[],
+  apiEndpoints: readonly string[],
+  apiKey: string | undefined,
+  log: (line: string) => void
+): Promise<RendCoreModel[]> {
+  if (!apiKey || unconfigured.length === 0) return configured
+  const headers = { Authorization: `Bearer ${apiKey}` }
+  for (const endpoint of apiEndpoints) {
+    try {
+      const payload = await fetchJson(`${endpoint}/models`, headers, 8_000)
+      const gatewayIds = parseGatewayModelIds(payload)
+      if (gatewayIds.length === 0) continue
+      const { models, added } = mergeUnconfiguredGatewayModels(configured, unconfigured, gatewayIds)
+      if (added.length > 0) {
+        log(`[desktop] merged ${added.length} unconfigured RendCore model(s) from gateway: ${added.map((m) => m.id).join(', ')}`)
+      }
+      return models
+    } catch (error) {
+      log(`[desktop] RendCore gateway model check failed (${endpoint}/models): ${message(error)}`)
+    }
+  }
+  return configured
 }
 
 export async function refreshRendCoreModelCatalog(
@@ -109,18 +145,27 @@ export async function refreshRendCoreModelCatalog(
   if (discovery.rejectedStatus !== undefined) {
     return { ok: false, models: [], error: `API key rejected (HTTP ${discovery.rejectedStatus})` }
   }
-  if (discovery.keyFilteredEmpty) {
+  const apiEndpoints = options.apiEndpoints ?? orderedRendCoreApiEndpoints(options.preferredEndpoint, discovery.matchedCatalogURL)
+  const discoveredModels = await mergeConfirmedUnconfiguredModels(
+    discovery.models,
+    discovery.unconfigured,
+    apiEndpoints,
+    apiKey,
+    log
+  )
+  if (discoveredModels.length === 0 && discovery.keyFilteredEmpty) {
     return { ok: false, models: [], error: 'This API key has no available chat models.' }
   }
-  if (discovery.models.length === 0) {
+  if (discoveredModels.length === 0) {
     return { ok: false, models: [], error: discovery.lastError ?? 'RendCore catalog endpoints are unavailable.' }
   }
 
-  const models = mergeRememberedCapabilities(discovery.models, remembered, false)
+  const models = mergeRememberedCapabilities(discoveredModels, remembered, false)
   const effectiveBaseURL = options.baseURL ?? await readActiveBaseURL(cachedPath) ?? RENDCORE_API_ENDPOINTS[0]
   const base = await readFile(basePatchPath, 'utf8')
   const rendered = replaceCatalog(replaceBaseURL(base, effectiveBaseURL), models)
   await writeManagedText(cachedPath, rendered)
+  await syncStoredModels(dshHome, models)
   await writeCapabilityCache(dshHome, models, remembered, log)
   await repairDefaultModel(dshHome, new Set(models.map((model) => model.id)))
   const source = discovery.source ?? 'online'
@@ -141,9 +186,16 @@ export async function prepareRendCoreModelCatalog(
   const apiKey = (await readStoredApiKey(dshHome)) || stringValue(options.fallbackApiKey) || undefined
   const catalogEndpoints = options.catalogEndpoints ?? orderedRendCoreCatalogEndpoints(options.preferredEndpoint)
   const discovery = await fetchFromCatalogEndpoints(catalogEndpoints, apiKey, log)
+  const apiEndpoints = options.apiEndpoints ?? orderedRendCoreApiEndpoints(options.preferredEndpoint, discovery.matchedCatalogURL)
 
-  let models: RendCoreModel[] = discovery.models
-  let source: CatalogResult['source'] = discovery.source ?? 'bundled'
+  let models: RendCoreModel[] = await mergeConfirmedUnconfiguredModels(
+    discovery.models,
+    discovery.unconfigured,
+    apiEndpoints,
+    apiKey,
+    log
+  )
+  let source: CatalogResult['source'] = models.length > 0 ? (discovery.source ?? 'online') : 'bundled'
 
   if (models.length === 0 && !discovery.keyFilteredEmpty && discovery.rejectedStatus === undefined && apiKey) {
     try {
@@ -152,7 +204,7 @@ export async function prepareRendCoreModelCatalog(
         { Authorization: `Bearer ${apiKey}` },
         15_000
       )
-      models = mergeCatalogIds(parseModelIds(payload), [])
+      models = mergeCatalogIds(parseGatewayModelIds(payload), [])
       if (models.length === 0) throw new Error('the gateway returned no chat models')
       source = 'online'
     } catch (error) {
@@ -226,41 +278,9 @@ function modelsFromPatch(payload: unknown): RendCoreModel[] {
   return []
 }
 
-function parseModelIds(payload: unknown): string[] {
-  const data = payload && typeof payload === 'object'
-    ? (payload as Record<string, unknown>).data
-    : undefined
-  if (!Array.isArray(data)) return []
-  return data.flatMap((entry) => {
-    const id = typeof entry === 'string'
-      ? entry.trim()
-      : entry && typeof entry === 'object'
-        ? stringValue((entry as Record<string, unknown>).id)
-        : ''
-    return id && !isImageGenerationOnly(id, typeof entry === 'object' ? entry as Record<string, unknown> : undefined)
-      ? [id]
-      : []
-  }).filter((id, index, all) => all.findIndex((item) => item.toLowerCase() === id.toLowerCase()) === index)
-}
-
 function mergeCatalogIds(ids: string[], capabilities: RendCoreModel[]): RendCoreModel[] {
   const indexed = new Map(capabilities.map((model) => [model.id.toLowerCase(), model]))
-  return ids.map((id) => indexed.get(id.toLowerCase()) ?? fallbackModel(id))
-}
-
-function fallbackModel(id: string): RendCoreModel {
-  const normalized = id.toLowerCase()
-  const contextWindow = /gpt-oss/.test(normalized) ? 131_072
-    : /gpt-5\.4-mini|gpt-5\.3-codex/.test(normalized) ? 400_000
-      : /gemini/.test(normalized) ? 1_048_576
-        : 1_000_000
-  const maxTokens = /gemini/.test(normalized) ? 65_536 : 128_000
-  const reasoningEfforts: Record<string, string | null> | undefined = /^gpt-5\.6-(sol|terra|luna)$/.test(normalized)
-    ? { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
-    : /^gpt-5\.(4|5)$/.test(normalized)
-      ? { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' }
-      : undefined
-  return { id, name: id, contextWindow, maxTokens, input: [...DEFAULT_INPUT], reasoningEfforts }
+  return ids.map((id) => indexed.get(id.toLowerCase()) ?? fallbackRendCoreModel(id))
 }
 
 function replaceCatalog(source: string, models: RendCoreModel[]): string {

@@ -63,7 +63,7 @@ describe('DSH Desktop client slot occupants', () => {
           useState: (initial: unknown) => [initial, vi.fn()]
         }
       }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
         return { BrandWordmark }
       }
       throw new Error(`Unexpected client dependency: ${id}`)
@@ -91,7 +91,7 @@ describe('DSH Desktop client slot occupants', () => {
     expect(plugin.inject).toEqual(['locale', 'slots', 'remote.session', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs'])
     expect(registrations.map(({ config }) => config.name)).toEqual([
       'conversation.input.dock',
-      'sidebar.settings.action',
+      'settings.launcher.action',
       'sidebar.brand.mark',
       'sidebar.brand.name',
       'conversation.hero.brand.mark',
@@ -199,7 +199,7 @@ describe('DSH Desktop client slot occupants', () => {
             useState: (initial: unknown) => [typeof initial === 'function' ? (initial as () => unknown)() : initial, vi.fn()]
           }
         }
-        if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+        if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
           return { BrandWordmark: vi.fn(), FishLogo: vi.fn(), MenuItemButton: vi.fn(), Tooltip: vi.fn() }
         }
         throw new Error(`Unexpected client dependency: ${id}`)
@@ -343,7 +343,7 @@ describe('DSH Desktop client slot occupants', () => {
           useState: (initial: unknown) => [initial, vi.fn()]
         }
       }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
         return { BrandWordmark: vi.fn(), FishLogo: vi.fn(), MenuItemButton: vi.fn(), Tooltip: vi.fn() }
       }
       throw new Error(`Unexpected client dependency: ${id}`)
@@ -441,7 +441,7 @@ describe('DSH Desktop client slot occupants', () => {
           useState: (initial: unknown) => [initial, vi.fn()]
         }
       }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
         return { BrandWordmark: vi.fn(), FishLogo: vi.fn(), MenuItemButton: vi.fn(), Tooltip: vi.fn() }
       }
       throw new Error(`Unexpected client dependency: ${id}`)

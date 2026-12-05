@@ -31,7 +31,7 @@ function linuxContext(config, metadata = packageJson) {
   return { appOutDir: root, electronPlatformName: 'linux', packager }
 }
 
-it.each([['production', packageJson.build, 'dsh-desktop'], ['development', devConfig, 'dsh-desktop-dev']])(
+it.each([['production', packageJson.build, 'rendcore-harness'], ['development', devConfig, 'dsh-desktop-dev']])(
   'uses the actual %s Linux builder executableName', (_name, config, executableName) => {
     const context = linuxContext(config)
     expect(context.packager.executableName).toBe(executableName)
@@ -39,7 +39,7 @@ it.each([['production', packageJson.build, 'dsh-desktop'], ['development', devCo
   }
 )
 
-it.each([['production', packageJson.build, 'dsh-desktop'], ['development', devConfig, 'dsh-desktop-dev']])(
+it.each([['production', packageJson.build, 'rendcore-harness'], ['development', devConfig, 'dsh-desktop-dev']])(
   'computes real deb metadata for %s without requiring an invented author email', async (_name, config, packageName) => {
     const { packager } = linuxContext(config)
     let sequence = 0
@@ -49,7 +49,7 @@ it.each([['production', packageJson.build, 'dsh-desktop'], ['development', devCo
     // so their failures cannot escape as unhandled background rejections.
     await target.scriptFiles
     expect(await target.computeFpmMetaInfoOptions()).toEqual({
-      name: packageName, maintainer: 'DataElement', vendor: 'DataElement', url: packageJson.homepage
+      name: packageName, maintainer: 'RendCore', vendor: 'RendCore', url: packageJson.homepage
     })
     delete target.options.maintainer
     await expect(target.computeFpmMetaInfoOptions()).rejects.toThrow('email')
