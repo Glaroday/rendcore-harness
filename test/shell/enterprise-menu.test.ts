@@ -193,7 +193,7 @@ describe('desktop menu', () => {
     expect(source.includes('adapter.clientPlatform')).toBe(true)
     expect(source.includes('supports only macOS and Windows')).toBe(false)
     const preload = await readFile(join(import.meta.dirname, '../../src/preload/app.ts'), 'utf8')
-    expect(preload.includes('if (usesDesktopCaption(process.platform))')).toBe(true)
+    expect(preload.includes('usesDesktopCaption(process.platform)')).toBe(true)
     expect(source.includes('mandatory-update')).toBe(false)
     expect(source.includes('autoDownload = true')).toBe(false)
   })

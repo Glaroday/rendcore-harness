@@ -248,6 +248,8 @@ jobs:
           CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_CSC_KEY_PASSWORD }}
         run: node scripts/release/prepare-macos-signing-keychain.mjs
+      - name: Check macOS CUA native toolchain
+        run: node node_modules/@deepseek-ai/dsh-cua-animations/native/build.mjs --check-toolchain
       - name: Build signed ${{ matrix.label }} package
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))
         env:
@@ -409,15 +411,6 @@ jobs:
           path: ${{ runner.temp }}/npm-timings/*-timing.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Install pinned Windows CUA build SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.404
-      - name: Prepare same-version Windows CUA native payload
-        shell: pwsh
-        run: |
-          node scripts/cua-windows/prepare.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Cache generated Office and PPT assets
         uses: actions/cache@v4
         with:
@@ -457,6 +450,15 @@ jobs:
             artifacts/recovery-ui/scale-*/*.png
             artifacts/recovery-ui/scale-*/results.json
           if-no-files-found: warn
+      - name: Check Windows CUA native toolchain
+        shell: pwsh
+        run: |
+          dotnet --version
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw 'vswhere.exe is missing' }
+          $tools = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $tools) { throw 'Visual Studio C++ x64 build tools are missing' }
+          Write-Host "MSVC $tools"
       - name: Build Windows release package
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed' || inputs.mode == 'prerelease'))
         run: node scripts/verify/verify-target.mjs win32 x64 && node scripts/release/electron-builder-windows.mjs --win --x64 --publish never

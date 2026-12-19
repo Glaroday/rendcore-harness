@@ -26,6 +26,11 @@ describe('update mirror placement', () => {
     placeUpdateMirrorButton(area, button)
     expect(button.parentElement).toBe(area.querySelector('[data-dsh-desktop-utilities]'))
 
+    const v16Area = document.createElement('div')
+    v16Area.innerHTML = '<div class="VOzbGW_triggerRow"><button class="VOzbGW_trigger">设置</button><div data-dsh-desktop-utilities data-wide="true" data-has-error="true"><div data-dsh-desktop-utility-actions><button data-dsh-repair-entry></button><button data-dsh-mobile-entry></button></div><span role="alert" data-dsh-utility-error>err</span></div></div>'
+    placeUpdateMirrorButton(v16Area, button)
+    expect(button.parentElement).toBe(v16Area.querySelector('[data-dsh-desktop-utility-actions]'))
+
     const rowOnly = document.createElement('div')
     rowOnly.innerHTML = '<div class="VOzbGW_triggerRow"><button class="VOzbGW_trigger">设置</button></div>'
     placeUpdateMirrorButton(rowOnly, button)

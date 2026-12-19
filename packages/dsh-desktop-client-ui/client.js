@@ -181,24 +181,12 @@ window.__ModuleLoader__.load({
       }, label)
     }
 
-    function UnreadSessionMenuItem({ sessionId, unread, onUnreadChange, useMenuOpenState, t }) {
-      const [, setMenuOpen] = useMenuOpenState()
-      return React.createElement(MenuItemButton, {
-        onSelect: () => {
-          setMenuOpen(false)
-          onUnreadChange(sessionId, !unread)
-        }
-      }, t(unread ? 'markRead' : 'markUnread'))
-    }
-
     const ACTIONS_NS = 'dsh-desktop-actions'
     const actionMessages = {
       zh: {
         deleteSession: '永久删除会话',
         deleteWarning: '确定删除“{title}”？工作区文件会保留。此操作无法撤销。',
         openFolder: '在文件管理器中打开',
-        markRead: '标为已读',
-        markUnread: '标为未读',
         workspaceUnavailable: '工作区导航不可用',
         directoryUnavailable: '会话工作区目录不可用'
       },
@@ -206,8 +194,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'Delete session permanently',
         deleteWarning: 'Delete “{title}”? Workspace files are kept. This can’t be undone.',
         openFolder: 'Open in file manager',
-        markRead: 'Mark as read',
-        markUnread: 'Mark as unread',
         workspaceUnavailable: 'Workspace navigation is unavailable',
         directoryUnavailable: 'Session workspace directory is unavailable'
       },
@@ -215,8 +201,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'セッションを完全に削除',
         deleteWarning: '「{title}」を削除しますか？ワークスペースのファイルは保持されます。この操作は取り消せません。',
         openFolder: 'ファイルマネージャーで開く',
-        markRead: '既読にする',
-        markUnread: '未読にする',
         workspaceUnavailable: 'ワークスペースのナビゲーションを利用できません',
         directoryUnavailable: 'セッションのワークスペースディレクトリを利用できません'
       },
@@ -224,8 +208,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'Eliminar sesión permanentemente',
         deleteWarning: '¿Eliminar «{title}»? Se conservan los archivos del espacio de trabajo. No se puede deshacer.',
         openFolder: 'Abrir en el administrador de archivos',
-        markRead: 'Marcar como leído',
-        markUnread: 'Marcar como no leído',
         workspaceUnavailable: 'La navegación del espacio de trabajo no está disponible',
         directoryUnavailable: 'El directorio de la sesión no está disponible'
       },
@@ -233,8 +215,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'Supprimer définitivement la session',
         deleteWarning: 'Supprimer « {title} » ? Les fichiers de l’espace de travail sont conservés. Cette action est irréversible.',
         openFolder: 'Ouvrir dans le gestionnaire de fichiers',
-        markRead: 'Marquer comme lu',
-        markUnread: 'Marquer comme non lu',
         workspaceUnavailable: 'La navigation de l’espace de travail est indisponible',
         directoryUnavailable: 'Le dossier de la session est indisponible'
       },
@@ -242,8 +222,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'Sitzung endgültig löschen',
         deleteWarning: '„{title}“ löschen? Die Arbeitsbereichsdateien bleiben erhalten. Dies kann nicht rückgängig gemacht werden.',
         openFolder: 'Im Dateimanager öffnen',
-        markRead: 'Als gelesen markieren',
-        markUnread: 'Als ungelesen markieren',
         workspaceUnavailable: 'Arbeitsbereichsnavigation ist nicht verfügbar',
         directoryUnavailable: 'Das Arbeitsbereichsverzeichnis der Sitzung ist nicht verfügbar'
       },
@@ -251,8 +229,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'Удалить сеанс навсегда',
         deleteWarning: 'Удалить «{title}»? Файлы рабочей области сохранятся. Это действие нельзя отменить.',
         openFolder: 'Открыть в файловом менеджере',
-        markRead: 'Отметить как прочитанное',
-        markUnread: 'Отметить как непрочитанное',
         workspaceUnavailable: 'Навигация по рабочей области недоступна',
         directoryUnavailable: 'Каталог рабочей области сеанса недоступен'
       },
@@ -260,8 +236,6 @@ window.__ModuleLoader__.load({
         deleteSession: 'Excluir sessão permanentemente',
         deleteWarning: 'Excluir “{title}”? Os arquivos do espaço de trabalho serão mantidos. Não é possível desfazer.',
         openFolder: 'Abrir no gerenciador de arquivos',
-        markRead: 'Marcar como lida',
-        markUnread: 'Marcar como não lida',
         workspaceUnavailable: 'A navegação do espaço de trabalho está indisponível',
         directoryUnavailable: 'O diretório da sessão está indisponível'
       }
@@ -283,23 +257,23 @@ window.__ModuleLoader__.load({
         })
         void bridge?.getMobileStatus?.().then(status => {
           if (mounted.current) setConnected(status.connected === true)
-        }).catch(() => { if (mounted.current) setError({ key: 'phoneFailed' }) })
+        }).catch(() => { if (mounted.current) setError({ key: 'phoneFailed', source: 'phone' }) })
         return () => { mounted.current = false; unsubscribe?.() }
       }, [t])
       const bridge = window.dshDesktop
       if (!bridge) return null
-      const open = async (operation) => {
+      const open = async (operation, source) => {
         if (busy) return
         setBusy(true); setError(null)
         try {
           const result = await operation()
           if (mounted.current && result?.ok === false) {
             setError(typeof result.error === 'string' && result.error !== ''
-              ? { diagnostic: result.error }
-              : { key: 'failed' })
+              ? { diagnostic: result.error, source }
+              : { key: 'failed', source })
           }
         } catch (reason) {
-          if (mounted.current) setError({ diagnostic: reason instanceof Error ? reason.message : String(reason) })
+          if (mounted.current) setError({ diagnostic: reason instanceof Error ? reason.message : String(reason), source })
         } finally { if (mounted.current) setBusy(false) }
       }
       const icon = (kind) => React.createElement('svg', {
@@ -310,21 +284,33 @@ window.__ModuleLoader__.load({
           React.createElement('rect', { x: 7, y: 2.75, width: 10, height: 18.5, rx: 2.25 }),
           React.createElement('path', { d: 'M10.2 5.5h3.6M10.5 18.35h3' }))
         : React.createElement('path', { d: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.91 7.91a2.12 2.12 0 0 1-3-3l7.91-7.91a6 6 0 0 1 7.94-7.94z' }))
-      return React.createElement('div', { 'data-dsh-desktop-utilities': true, 'data-wide': wide },
-        typeof bridge.openRepairAgent === 'function' && React.createElement(Tooltip, {
-          label: t(busy ? 'opening' : 'description'), side: 'top', align: 'end',
-          portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0
-        }, React.createElement('button', {
-          type: 'button', disabled: busy,
-          'aria-label': t(busy ? 'opening' : 'open'), 'aria-description': t('description'), 'data-dsh-repair-entry': true,
-          onClick: () => { void open(() => bridge.openRepairAgent()) }
-        }, icon('repair'))),
-        typeof bridge.openMobilePairing === 'function' && (wide || connected) && React.createElement('button', {
-          type: 'button', disabled: busy, title: t(connected ? 'phoneManage' : 'phone'),
-          'aria-label': t(connected ? 'phoneManage' : 'phone'), 'data-dsh-mobile-entry': true,
-          onClick: () => { void open(() => bridge.openMobilePairing()) }
-        }, icon('phone'), connected && React.createElement('span', { 'data-connected': true, 'aria-hidden': true })),
-        error && React.createElement('span', { role: 'alert', 'data-dsh-utility-error': true }, error.key ? t(error.key) : error.diagnostic))
+      const message = error == null ? undefined : (error.key ? t(error.key) : error.diagnostic)
+      const phoneShown = typeof bridge.openMobilePairing === 'function' && (wide || connected)
+      // A collapsed rail is 36px wide. Keep the sentence off that column and on the
+      // button that failed, when that button is still rendered.
+      const narrowHint = (source, fallback) => {
+        if (wide || error == null || error.source !== source) return fallback
+        if (source === 'phone' && !phoneShown) return fallback
+        return message || fallback
+      }
+      return React.createElement('div', {
+        'data-dsh-desktop-utilities': true, 'data-wide': wide, ...(wide && message ? { 'data-has-error': true } : {})
+      },
+        React.createElement('div', { 'data-dsh-desktop-utility-actions': true },
+          typeof bridge.openRepairAgent === 'function' && React.createElement(Tooltip, {
+            label: narrowHint('repair', t(busy ? 'opening' : 'description')), side: 'top', align: 'end',
+            portal: true, maxWidth: 280, delayMs: 0, focusDelayMs: 0
+          }, React.createElement('button', {
+            type: 'button', disabled: busy,
+            'aria-label': t(busy ? 'opening' : 'open'), 'aria-description': t('description'), 'data-dsh-repair-entry': true,
+            onClick: () => { void open(() => bridge.openRepairAgent(), 'repair') }
+          }, icon('repair'))),
+          phoneShown && React.createElement('button', {
+            type: 'button', disabled: busy, title: narrowHint('phone', t(connected ? 'phoneManage' : 'phone')),
+            'aria-label': t(connected ? 'phoneManage' : 'phone'), 'data-dsh-mobile-entry': true,
+            onClick: () => { void open(() => bridge.openMobilePairing(), 'phone') }
+          }, icon('phone'), connected && React.createElement('span', { 'data-connected': true, 'aria-hidden': true }))),
+        wide && message && React.createElement('span', { role: 'alert', 'data-dsh-utility-error': true }, message))
     }
 
     // The session-scope slot supplies Harness's public editor actions. Capture the
@@ -1161,10 +1147,16 @@ window.__ModuleLoader__.load({
       })
     }
 
-
-    const inject = ['locale', 'slots', 'remote.session', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs']
+    const inject = ['locale', 'slots', 'remote.session', 'sessions', 'uiWorkspace', 'configForms', 'sidebarRight', 'sidebarRightTabs', 'theme']
     function apply(ctx) {
       installStyles()
+      // Shared page surfaces: keep the built-in light palette and lift dark greys together.
+      ctx.effect(() => ctx.theme.overrideTokens('dsh-desktop-client-ui', {
+        '--dsw-alias-bg-base': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'var(--dsw-static-neutral-bluish-900)' },
+        '--dsw-alias-bg-document-preview': { light: 'var(--dsw-static-neutral-bluish-100)', dark: 'var(--dsw-static-neutral-bluish-900)' },
+        '--dsw-alias-bg-layer-1': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'color-mix(in srgb, var(--dsw-static-neutral-bluish-875), white 2%)' },
+        '--dsw-alias-bg-layer-2': { light: 'var(--dsw-static-neutral-bluish-00)', dark: 'color-mix(in srgb, var(--dsw-static-neutral-bluish-850), white 2%)' }
+      }))
       installConfiguredLinkClicks(ctx)
       applyRepair(ctx)
       ctx.effect(() => ctx.locale.register(ACTIONS_NS, actionMessages))
@@ -1245,6 +1237,14 @@ window.__ModuleLoader__.load({
         const style = document.createElement('style')
         style.id = id
         style.textContent = `${templateControlsCss}
+          /* A 20% coat of the current tint leaves 80% of the original backdrop visible. */
+          @media not (prefers-reduced-transparency: reduce) {
+            html[data-platform="darwin"]:not([data-fullscreen]) div:not([data-shortcut-modal]):has(> [data-window-drag] [data-sidebar-toggle]) {
+              /* Neutralize the background only; preserve the colors of icons and badges. */
+              backdrop-filter: grayscale(100%) brightness(1.08);
+              background-color: oklch(from var(--dsw-specific-sidebar-tint) calc(l + (1 - l) * 0.2) 0 0 / 0.2);
+            }
+          }
           [data-dsh-sidebar-brand-identity] { display:none !important; }
           /* Match the menu tint over an opaque base so scrolling rows cannot show through. */
           [data-menu-material="translucent"] > [id$="-models"] > [data-menu-group] > [data-menu-group-heading][data-stuck] {
@@ -1262,8 +1262,9 @@ window.__ModuleLoader__.load({
           /* Utilities own their button layout; leave other contributions unconstrained. */
           [data-dsh-desktop-utilities] {
             display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:4px; padding:4px;
+            min-width:0; max-width:100%;
           }
-          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; padding-inline:0; }
+          [data-dsh-desktop-utilities][data-wide="false"] { flex-direction:column; align-items:center; padding-inline:0; }
           [data-dsh-desktop-utilities] button {
             box-sizing:border-box; appearance:none; -webkit-appearance:none;
             display:inline-flex; align-items:center; justify-content:center; flex:none;
@@ -1277,8 +1278,13 @@ window.__ModuleLoader__.load({
             outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px;
           }
           [data-dsh-desktop-utilities] button:disabled { opacity:.5; cursor:wait; }
-          [data-dsh-desktop-utilities] [role=alert] {
-            flex-basis:100%; min-width:0; overflow-wrap:anywhere; font-size:12px;
+          [data-dsh-desktop-utility-actions] { display:flex; align-items:center; flex-wrap:nowrap; gap:4px; flex:none; }
+          [data-dsh-desktop-utilities][data-wide="false"] [data-dsh-desktop-utility-actions] { flex-direction:column; }
+          [data-dsh-desktop-utilities][data-wide="true"][data-has-error] {
+            flex-direction:column; align-items:flex-end;
+          }
+          [data-dsh-utility-error] {
+            min-width:0; max-width:11rem; overflow-wrap:anywhere; font-size:12px; line-height:1.4;
             color:var(--dsw-alias-label-primary);
           }
           /* Top-level page titles align with the sidebar brand row. Keep
@@ -1420,6 +1426,19 @@ window.__ModuleLoader__.load({
             box-shadow:var(--dsw-elevation-prominent,0 4px 12px rgba(0,0,0,.28));
           }
           .dshDesktopScreenshotStatus[data-kind="err"] { color:#f04438; }
+          /* Light tooltips follow the page surface. :not() beats the theme's light
+             body rule without depending on stylesheet order, and does not match the
+             dark attribute. The bubble has no edge of its own, so a white fill needs
+             a border and shadow on the light canvas. Workbench hints omit data-side. */
+          body:not([data-ds-dark-theme]) {
+            --dsw-alias-tooltip-bg: var(--dsw-static-neutral-bluish-00);
+            --dsw-alias-tooltip-label: var(--dsw-alias-label-primary);
+            --dsw-alias-tooltip-key-bg: color-mix(in srgb, var(--dsw-alias-tooltip-bg), black 8%);
+          }
+          body:not([data-ds-dark-theme]) [role="tooltip"][data-side] {
+            border: 1px solid var(--dsw-alias-border-l2);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+          }
         `
         document.head.appendChild(style)
         return () => style.remove()
@@ -1465,14 +1484,6 @@ window.__ModuleLoader__.load({
             }
           })
         }, OpenSessionFolderMenuItem)
-      )
-      ctx.slots.inject('sidebar.workspaces.session.menu.item', () =>
-        ctx.slots.register({
-          name: 'sidebar.workspaces.session.menu.item',
-          id: 'desktop-unread-session', locale: ACTIONS_NS,
-          inject: () => ({ t: actionText }),
-          order: 350
-        }, UnreadSessionMenuItem)
       )
     }
 

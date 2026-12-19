@@ -36,6 +36,7 @@ it('uses Harness locale for every desktop client action and keeps registrations 
   })
   plugin.apply({
     effect: (setup) => { const dispose = setup(); if (dispose) effects.push(dispose) },
+    theme: { overrideTokens: () => () => undefined },
     locale: {
       register: (ns, messages) => { dictionaries.set(ns, messages); return () => dictionaries.delete(ns) },
       bind: (ns) => (key, params = {}) => {
@@ -70,8 +71,7 @@ it('uses Harness locale for every desktop client action and keeps registrations 
   expect(confirm).toHaveBeenCalledWith(expect.not.stringContaining('{title}'))
   active = 'fr'
   expect(deletion.component(sessionProps).children).toContain('Supprimer définitivement la session')
-  const unread = registrations.find(item => item.config.id === 'desktop-unread-session')
-  expect(unread.component({ ...unread.config.inject(), unread: false, useMenuOpenState: () => [true, vi.fn()] }).children).toContain('Marquer comme non lu')
+  expect(registrations.some(item => item.config.id === 'desktop-unread-session')).toBe(false)
   for (const dispose of effects) dispose()
   expect(dictionaries.size).toBe(0)
 })
@@ -96,6 +96,7 @@ async function mountUtilities(bridge) {
   })
   plugin.apply({
     effect: setup => { const cleanup = setup(); if (cleanup) effects.push(cleanup) },
+    theme: { overrideTokens: () => () => undefined },
     locale: {
       register: (ns, messages) => { dictionaries.set(ns, messages); return () => dictionaries.delete(ns) },
       // Like Harness bind(), this function identity stays stable across switches.

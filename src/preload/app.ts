@@ -120,7 +120,7 @@ const desktopBridge: {
   refreshRendCoreModels?: () => Promise<RendCoreModelRefreshResult>
   captureScreenshot?: (options?: ScreenshotCaptureOptions) => Promise<ScreenshotCaptureResult>
   onScreenshotShortcut?: (listener: () => void) => () => void
-  openMobilePairing?: () => Promise<void>
+  openMobilePairing?: () => Promise<{ ok?: boolean; error?: string } | void>
   getMobileStatus?: () => Promise<{ connected?: boolean }>
   onMobileStatus?: (listener: (status: { connected: boolean }) => void) => () => void
   openRepairAgent?: () => Promise<{ ok?: boolean; error?: string }>
@@ -199,7 +199,7 @@ if (appDocument && !isSafeModeRenderer(process.argv)) {
     save: preferred => ipcRenderer.invoke(RENDCORE_UPSTREAM_IPC.save, preferred)
   }
   desktopBridge.refreshRendCoreModels = () => ipcRenderer.invoke(RENDCORE_UPSTREAM_IPC.refreshModels) as Promise<RendCoreModelRefreshResult>
-  desktopBridge.openMobilePairing = () => ipcRenderer.invoke(DESKTOP_IPC.mobileOpen) as Promise<void>
+  desktopBridge.openMobilePairing = () => ipcRenderer.invoke(DESKTOP_IPC.mobileOpen) as Promise<{ ok?: boolean; error?: string } | void>
   desktopBridge.getMobileStatus = () => ipcRenderer.invoke(DESKTOP_IPC.mobileStatus) as Promise<{ connected?: boolean }>
   desktopBridge.onMobileStatus = listener => {
     const receive = (_event: IpcRendererEvent, status: unknown): void => {

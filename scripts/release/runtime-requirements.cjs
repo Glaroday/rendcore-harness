@@ -73,9 +73,15 @@ function runtimeRequirements(projectDir, platform, arch) {
   for (const name of platform === 'darwin' ? ['libonnxruntime.dylib', 'libsherpa-onnx-c-api.dylib', 'libsherpa-onnx-cxx-api.dylib']
     : platform === 'linux' ? ['libonnxruntime.so', 'libsherpa-onnx-c-api.so', 'libsherpa-onnx-cxx-api.so']
       : ['onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'sherpa-onnx-cxx-api.dll']) native(sherpa, name)
+  if (platform === 'win32') {
+    native('@deepseek-ai/libreoffice-kit-wasm', 'prebuilds.json')
+    files.push({ path: 'app.asar/build/office-wasm-cache.cjs' })
+    for (const name of require('../../build/office-wasm-cache.cjs').assets) files.push({ path: 'office-wasm/' + name + '.zst' })
+  }
   if (platform === 'linux') {
     for (const name of ['dsoffice.cjs', 'dsoffice.wasm', 'dsoffice.data', 'dsoffice.data.js.metadata']) native('@deepseek-ai/libreoffice-kit-wasm', 'assets/' + name)
-  } else native('@deepseek-ai/libreoffice-kit-' + target, 'bin/' + (platform === 'win32' ? 'dsoffice.exe' : 'dsoffice'), true)
+  }
+  if (platform !== 'linux') native('@deepseek-ai/libreoffice-kit-' + target, 'bin/' + (platform === 'win32' ? 'dsoffice.exe' : 'dsoffice'), true)
   for (const name of ['packaged-pnpm-invocation.mjs', 'office-cli.mjs', 'office-engine-resolution.mjs',
     'dsh-desktop.patch.yml', 'dsh-desktop-safe.patch.yml', 'safe-mode.html', 'office-runtime/primary-runtime/runtime.json']) files.push({ path: name })
   files.push({ path: platform === 'win32' ? 'office-runtime/primary-runtime/dependencies/python/python.exe'
@@ -95,6 +101,16 @@ function runtimeRequirements(projectDir, platform, arch) {
     [python + 'lib/pkgconfig/python3-embed.pc']: 'python-' + minor + '-embed.pc'
   }
   for (const entry of ['@deepseek-ai/dsh/lib/bin.js', 'pnpm/bin/pnpm.cjs', 'node-pty/lib/index.js', 'sherpa-onnx-node/sherpa-onnx.js']) files.push({ path: 'app.asar/node_modules/' + entry })
+  if (platform === 'darwin' || platform === 'win32') {
+    const animator = platform === 'win32' ? 'dsh-cua-animator.exe' : 'dsh-cua-animator'
+    native('@deepseek-ai/dsh-cua-animations', 'native/bin/' + target + '/' + animator, true)
+    if (platform === 'darwin') {
+      files.push({ path: 'app.asar/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/' + target + '/WindowBorder.metal', unpacked: true })
+    }
+  }
+  if (platform === 'win32') {
+    native('@deepseek-ai/dsh-app-cast', 'native/bin/' + target + '/dsh-app-cast-helper.exe', true)
+  }
   if (platform === 'darwin') {
     const name = '@deepseek-ai/dsh-cua-macos'
     const directory = 'native/bin/' + target + '/'
@@ -104,11 +120,10 @@ function runtimeRequirements(projectDir, platform, arch) {
     files.push({ path: 'app.asar/node_modules/' + name + '/' + directory + 'current.json', sha256: createHash('sha256').update(currentBytes).digest('hex') })
     native(name, directory + current.bundle + '/DSH Computer Use.app/Contents/MacOS/dsh-cua-native', true)
   } else if (platform === 'win32') {
-    // Self-contained CUA needs its managed entry, runtime, license and build evidence beside the exe.
-    for (const file of ['dsh-cua-windows.exe', 'dsh-cua-windows.dll', 'dsh-cua-windows.deps.json',
-      'dsh-cua-windows.runtimeconfig.json', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll',
-      'LICENSE.deepseek.txt', 'desktop-cua-build.json']) {
-      native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/' + file)
+    // The published helper is framework-dependent. The gate names its executable, protocol, config and sidecars.
+    const { officialWindowsPayloadFiles } = require('../cua-windows/official-payload.cjs')
+    for (const file of officialWindowsPayloadFiles) {
+      native('@deepseek-ai/dsh-cua-windows', 'native/bin/win-' + arch + '/' + file, file.endsWith('.exe'))
     }
   }
   // pnpm's published distribution intentionally contains these npm aliases.

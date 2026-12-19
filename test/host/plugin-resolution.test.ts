@@ -6,6 +6,7 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { DesktopHostFatalError, DesktopHostProcess } from '../../src/main/shell/backend/host-process'
 import { DESKTOP_SAFE_PRODUCT_PATCH } from '../../src/main/shell/product-patch'
 import { ensureHostBundle, hostBundle } from './host-bundle-helper'
+import { repairProfileCorePackages } from '../../src/main/profile/profile-core-repair'
 
 const require = createRequire(import.meta.url)
 const electron = require('electron') as string
@@ -25,13 +26,23 @@ it('loads the installation bundles on the new host', async () => {
   const result = await boot(home, {})
   expect(result.ok, result.diagnostic.slice(0, 500)).toBe(true)
   expect(result.diagnostic.includes('@deepseek-ai/dsh-client-modules')).toBe(true)
+  const native = ['include:cua-macos', 'include:cua-windows', 'include:frame-forwarding', 'include:app-cast', 'include:cua-animations']
+  for (const id of native) expect(result.enabledPlugins, id).not.toContain(id)
+  if (process.platform === 'linux') expect(result.enabledPlugins).not.toContain('include:ui-cua')
+  else expect(result.enabledPlugins).toContain('include:ui-cua')
 }, 120_000)
 
-it.skipIf(!['darwin', 'win32'].includes(process.platform))('starts the Host with the installation Computer Use bundle for this platform', async () => {
-  const result = await boot(await temporaryHome(), { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
+it('migrates a profile that still selects the retired Computer Use bundle', async () => {
+  const home = await temporaryHome()
+  const result = await boot(home, { bundles: ['@deepseek-ai/dsh-cua-bundle'] })
   expect(result.ok, result.diagnostic).toBe(true)
-  const provider = process.platform === 'darwin' ? 'include:cua-macos' : 'include:cua-windows'
-  expect(result.enabledPlugins?.filter(name => ['include:cua-macos', 'include:cua-windows'].includes(name))).toEqual([provider])
+  const manifest = JSON.parse(await readFile(join(home, 'profiles', 'desktop', 'package.json'), 'utf8')) as {
+    dsh?: { profile?: { bundles?: string[] } }
+  }
+  expect(manifest.dsh?.profile?.bundles ?? []).not.toContain('@deepseek-ai/dsh-cua-bundle')
+  const patch = await readFile(join(home, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8')
+  expect(patch).toContain("id: ui-cua")
+  expect(patch).toContain('enabled: true')
 }, 120_000)
 
 it('keeps the installation schedule when a profile contains an incompatible same-name package', async () => {
@@ -51,6 +62,24 @@ it('keeps the installation schedule when a profile contains an incompatible same
   const result = await boot(home, {})
   expect(result.ok, result.diagnostic).toBe(true)
   expect(await readFile(join(directory, 'package.json'), 'utf8')).toBe(manifest)
+}, 120_000)
+
+it('removes only the stale schedule entry before the real Host starts without reinstalling', async () => {
+  const home = await temporaryHome()
+  const schedule = '@deepseek-ai/dsh-schedule'
+  const directory = join(home, 'profiles', 'desktop', 'node_modules', schedule)
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ name: schedule, version: '0.2.0-rc.2', type: 'module', main: 'index.js' }))
+  await writeFile(join(directory, 'index.js'), "export function apply(ctx) { return ctx.agents.roots() }\n")
+  const result = await boot(home, { prepare: async profile => {
+    await writeFile(join(profile, 'pnpm-lock.yaml'), '# previous selection\n')
+    await repairProfileCorePackages({
+      dshHome: home, profile: 'desktop', bundledNodeModulesPath: join(root, 'node_modules'), note: () => {}
+    })
+  } })
+  expect(result.ok, result.diagnostic).toBe(true)
+  await expect(readFile(join(directory, 'package.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(home, 'profiles', 'desktop', 'pnpm-lock.yaml'), 'utf8')).toBe('# previous selection\n')
 }, 120_000)
 
 it('loads a market plugin and its own dependency from the profile', async () => {
@@ -149,7 +178,7 @@ async function installOrdinary(pluginDirectory: string, marker: string): Promise
   await writeFile(join(directory, 'index.js'), `export const marker = ${JSON.stringify(marker)}\n`)
 }
 
-async function boot(home: string, input: { marker?: string, plugin?: string, bundles?: string[] }): Promise<{ ok: boolean, diagnostic: string, enabledPlugins?: readonly string[] }> {
+async function boot(home: string, input: { marker?: string, plugin?: string, bundles?: string[], prepare?: (profile: string) => Promise<void> }): Promise<{ ok: boolean, diagnostic: string, enabledPlugins?: readonly string[] }> {
   await ensureHostBundle()
   const profile = join(home, 'profiles', 'desktop')
   await mkdir(profile, { recursive: true })
@@ -164,6 +193,7 @@ async function boot(home: string, input: { marker?: string, plugin?: string, bun
   const patch = join(home, 'resolution.patch.yml')
   const pluginRow = input.plugin === undefined ? '' : `- insert:\n    - id: ${input.plugin}\n      name: ${input.plugin}\n`
   await writeFile(patch, `${DESKTOP_SAFE_PRODUCT_PATCH}${pluginRow}`)
+  await input.prepare?.(profile)
   const host = new DesktopHostProcess({
     node: electron,
     entry: hostBundle,
