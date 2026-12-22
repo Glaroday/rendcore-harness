@@ -774,4 +774,129 @@ describe('DSH Desktop client slot occupants', () => {
     expect(pastedFiles[0]?.name).toBe('screenshot-test.png')
     expect(pastedFiles[0]?.type).toBe('image/png')
   })
+
+  it('registers the compaction model selector in settings.models.footer and saves selection/reset', async () => {
+    const source = await readFile(path.join(projectRoot, 'packages', 'dsh-desktop-client-ui', 'client.js'), 'utf8')
+    let definition: { factory: (require: (id: string) => unknown) => Record<string, unknown> } | undefined
+    const compactionSave = vi.fn(async (target: unknown) => ({ target }))
+    const compactionRead = vi.fn(async () => ({ target: null }))
+    const remoteListeners = new Map<string, Array<() => void>>()
+    const catalog = vi.fn(async () => ({
+      ok: true,
+      value: {
+        groups: [
+          {
+            id: 'rendcore',
+            name: 'RendCore',
+            models: [
+              { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' },
+              { id: 'gemini-3.7-flash-high', name: 'Gemini 3.7 Flash High' }
+            ]
+          }
+        ]
+      }
+    }))
+
+    const createElement = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
+      type,
+      props: { ...(props ?? {}), children: children.length === 1 ? children[0] : children }
+    })
+    const fakeReact = {
+      Fragment: Symbol('Fragment'),
+      createElement,
+      useState: (initial: unknown) => [typeof initial === 'function' ? (initial as () => unknown)() : initial, vi.fn()],
+      useRef: (initial: unknown) => ({ current: initial }),
+      useEffect: () => undefined
+    }
+
+    vm.runInNewContext(source, {
+      document: {
+        getElementById: () => null,
+        createElement: () => ({ id: '', dataset: {}, textContent: '', remove: vi.fn() }),
+        head: { appendChild: vi.fn() }
+      },
+      navigator: { language: 'zh-CN' },
+      window: {
+        dshDesktop: {
+          rendcoreCompaction: { read: compactionRead, save: compactionSave }
+        },
+        __ModuleLoader__: {
+          load: (value: typeof definition) => { definition = value }
+        }
+      },
+      setTimeout,
+      clearTimeout
+    })
+
+    const plugin = definition!.factory((id: string) => {
+      if (id === 'react') return fakeReact
+      if (id === '@deepseek-ai/dsh-client-ui-primitives' || id === '@deepseek-ai/dsh-client-ui-primitives/client') return { Tooltip: () => null, Modal: () => null, Button: () => null, MenuItemButton: () => null }
+      if (id === '@deepseek-ai/dsh-client-ui-brand-official') return { IconLogoDeepseekSolidMedium: () => null }
+      throw new Error(`Unexpected dependency: ${id}`)
+    }) as { apply: (ctx: unknown) => void }
+
+    const registrations: Registration[] = []
+    const root = new Context()
+    root.provide('locale', { register: () => () => undefined, bind: () => (key: string) => key } as never)
+    root.provide('slots', {
+      inject: (_name: string, cb: () => unknown) => cb(),
+      register: (config: Registration['config'], component: Registration['component']) => {
+        registrations.push({ config, component })
+        return () => undefined
+      }
+    } as never)
+    root.provide('remote', {
+      $on: (event: string, listener: () => void) => {
+        const list = remoteListeners.get(event) ?? []
+        list.push(listener)
+        remoteListeners.set(event, list)
+        return () => undefined
+      }
+    } as never)
+    root.provide('remote.models', { catalog } as never)
+    root.provide('remote.session', { openWorkspacePath: vi.fn() } as never)
+    root.provide('sessions', { list: { getSnapshot: () => ({ byId: {} }) } } as never)
+    root.provide('uiWorkspace', { deleteSession: vi.fn() } as never)
+    root.provide('configForms', { get: () => undefined } as never)
+    root.provide('sidebarRight', { openTabIn: vi.fn() } as never)
+    root.provide('sidebarRightTabs', { get: () => undefined } as never)
+    root.provide('theme', { overrideTokens: () => () => undefined } as never)
+
+    const fiber = root.plugin(plugin)
+    await fiber
+    await Promise.resolve()
+
+    const entry = registrations.find(reg => reg.config.name === 'settings.models.footer' && reg.config.id === 'rendcore-compaction-model')
+    expect(entry).toBeDefined()
+    expect(catalog).toHaveBeenCalled()
+
+    const injected = entry!.config.inject!() as {
+      t: (key: string) => string
+      catalogService: { getSnapshot: () => { groups: Array<{ id: string; models: Array<{ id: string }> }> }; load: () => Promise<unknown> }
+    }
+    expect(injected.catalogService.getSnapshot().groups[0]?.models.map(m => m.id)).toEqual([
+      'gpt-6.1-sol',
+      'gemini-3.7-flash-high'
+    ])
+
+    const tree = entry!.component(injected) as {
+      props: { 'data-rendcore-compaction-card'?: string; children: Array<{ props?: { children?: unknown } }> }
+    }
+    expect(tree.props['data-rendcore-compaction-card']).toBe('true')
+    const row = tree.props.children[2] as { props: { children: Array<{ type: string; props: { value: string; onChange: (ev: { target: { value: string } }) => void; children: unknown[] } }> } }
+    const select = row.props.children.find(node => node?.type === 'select')
+    expect(select).toBeDefined()
+    expect(select?.props.value).toBe('')
+    select!.props.onChange({ target: { value: JSON.stringify(['rendcore', 'gemini-3.7-flash-high']) } })
+    await Promise.resolve()
+    expect(compactionSave).toHaveBeenCalledWith({ provider: 'rendcore', model: 'gemini-3.7-flash-high' })
+
+    // Re-trigger catalog update event -> refreshes catalog
+    const callsBefore = catalog.mock.calls.length
+    for (const listener of remoteListeners.get('llm/models-updated') ?? []) listener()
+    await Promise.resolve()
+    expect(catalog.mock.calls.length).toBeGreaterThan(callsBefore)
+
+    await fiber.dispose()
+  })
 })

@@ -48,10 +48,12 @@ import { applyMacosWindowBackdrop } from '../macos-window-backdrop'
 import { desktopWindowChrome, windowsChromeBackground, windowsTitleBarOverlay } from './window-chrome'
 import { buildWebImportViewModel } from '../web-import-view'
 import { RENDCORE_UPSTREAM_IPC } from '../../shared/rendcore-upstreams'
+import { RENDCORE_COMPACTION_IPC } from '../../shared/rendcore-compaction'
 import { SCREENSHOT_IPC } from '../../shared/screenshot'
 import { captureDesktopScreenshot } from './screenshot'
 import { classifyDesktopInstall } from '../profile/desktop-install-state'
 import { RendCoreUpstreamSettings } from '../runtime/rendcore-upstream-settings'
+import { RendCoreCompactionSettings } from '../runtime/rendcore-compaction-settings'
 import { RendCoreBackendHost } from '../runtime/rendcore-backend-host'
 import { refreshRendCoreModelCatalog } from '../runtime/rendcore-model-catalog'
 import { DesktopBackendController } from './backend/backend-controller'
@@ -621,6 +623,8 @@ async function main(): Promise<void> {
   if (!safeMode) classifyDesktopInstall({ userDataPath: app.getPath('userData'), appVersion: app.getVersion(), developmentBuild: !app.isPackaged })
   const rendcoreUpstreams = new RendCoreUpstreamSettings(dshHome, loginShell.then(result => result.environment.RENDCORE_API_KEY, () => process.env.RENDCORE_API_KEY))
   if (!safeMode) await rendcoreUpstreams.load()
+  const rendcoreCompaction = new RendCoreCompactionSettings(dshHome)
+  if (!safeMode) await rendcoreCompaction.load()
   const applySavedDesktopTheme = async (): Promise<void> => {
     try {
       const preference = await savedDesktopThemePreference(dshHome, safeMode ? SAFE_MODE_PROFILE : 'desktop')
@@ -1132,6 +1136,8 @@ async function main(): Promise<void> {
     ipcMain.handle(RENDCORE_UPSTREAM_IPC.read, event => { assertMain(event); return rendcoreUpstreams.snapshot() })
     ipcMain.handle(RENDCORE_UPSTREAM_IPC.probe, event => { assertMain(event); return rendcoreUpstreams.probe() })
     ipcMain.handle(RENDCORE_UPSTREAM_IPC.save, (event, value: unknown) => { assertMain(event); return rendcoreUpstreams.save(value) })
+    ipcMain.handle(RENDCORE_COMPACTION_IPC.read, event => { assertMain(event); return rendcoreCompaction.snapshot() })
+    ipcMain.handle(RENDCORE_COMPACTION_IPC.save, (event, value: unknown) => { assertMain(event); return rendcoreCompaction.save(value) })
     ipcMain.handle(RENDCORE_UPSTREAM_IPC.refreshModels, async event => {
       assertMain(event)
       const fallbackApiKey = await loginShell.then(result => result.environment.RENDCORE_API_KEY, () => process.env.RENDCORE_API_KEY)

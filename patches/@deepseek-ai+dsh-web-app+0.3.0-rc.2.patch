@@ -2,7 +2,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml b/no
 index f6ef92f..d90ccf8 100644
 --- a/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml
 +++ b/node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml
-@@ -71,6 +71,15 @@
+@@ -71,6 +71,13 @@
              config:
                - id: compaction-basic
                  name: '@deepseek-ai/dsh-compaction-basic'
@@ -10,8 +10,6 @@ index f6ef92f..d90ccf8 100644
 +                  auto: true
 +                  thresholdRatio: 0.7
 +                  retainRatio: 0.12
-+                  summarizationProvider: rendcore
-+                  summarizationModel: gpt-6.1-sol
 +                  maxTokens: 8192
 +                  compactionRetries: 2
 +                  maxOverflowRetries: 3
@@ -22,7 +20,7 @@ diff --git a/node_modules/@deepseek-ai/dsh-web-app/presets/ptc.patch.yml b/node_
 index a3c1806..326e6b1 100644
 --- a/node_modules/@deepseek-ai/dsh-web-app/presets/ptc.patch.yml
 +++ b/node_modules/@deepseek-ai/dsh-web-app/presets/ptc.patch.yml
-@@ -75,6 +75,15 @@
+@@ -75,6 +75,13 @@
              config:
                - id: compaction-basic
                  name: '@deepseek-ai/dsh-compaction-basic'
@@ -30,8 +28,6 @@ index a3c1806..326e6b1 100644
 +                  auto: true
 +                  thresholdRatio: 0.7
 +                  retainRatio: 0.12
-+                  summarizationProvider: rendcore
-+                  summarizationModel: gpt-6.1-sol
 +                  maxTokens: 8192
 +                  compactionRetries: 2
 +                  maxOverflowRetries: 3

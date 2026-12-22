@@ -1018,6 +1018,248 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const COMPACTION_NS = 'rendcore-compaction'
+    const compactionMessages = {
+      zh: {
+        title: '上下文压缩模型',
+        hint: '默认跟随当前对话正在使用的模型进行上下文压缩（可复用提示词缓存）；也可以指定一个固定模型，更改后立即生效。',
+        label: '压缩使用的模型',
+        followCurrent: '跟随当前对话模型（默认）',
+        reset: '恢复默认',
+        loading: '正在加载可用模型…',
+        savedFollow: '已切换为跟随当前对话模型，立即生效',
+        savedFixed: '已设为 {model}，立即生效',
+        unavailable: '{provider} / {model}（当前不可用，压缩时自动回退）',
+        error: '保存失败，请重试'
+      },
+      en: {
+        title: 'Context compaction model',
+        hint: 'Follows the active conversation model by default (reuses prompt cache), or pick a fixed model that applies immediately to all sessions.',
+        label: 'Model for compaction',
+        followCurrent: 'Follow active conversation model (default)',
+        reset: 'Reset to default',
+        loading: 'Loading available models…',
+        savedFollow: 'Switched to follow active conversation model',
+        savedFixed: 'Set to {model} (active immediately)',
+        unavailable: '{provider} / {model} (unavailable, falls back to conversation model)',
+        error: 'Failed to save, please try again'
+      }
+    }
+
+    function encodeCompactionTarget(target) {
+      if (!target || typeof target.provider !== 'string' || typeof target.model !== 'string') return ''
+      return JSON.stringify([target.provider, target.model])
+    }
+
+    function decodeCompactionTarget(encoded) {
+      if (typeof encoded !== 'string' || encoded === '') return null
+      try {
+        const parsed = JSON.parse(encoded)
+        if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
+          return { provider: parsed[0], model: parsed[1] }
+        }
+      } catch {}
+      return null
+    }
+
+    function createCompactionCatalogService(ctx) {
+      let groups = []
+      let loading = false
+      let remoteModels = null
+      let disposed = false
+      const listeners = new Set()
+
+      const notify = () => {
+        for (const listener of listeners) listener({ groups, loading })
+      }
+
+      const refresh = async () => {
+        if (disposed || !remoteModels || typeof remoteModels.catalog !== 'function') return groups
+        loading = true
+        notify()
+        try {
+          const response = await remoteModels.catalog()
+          if (disposed) return groups
+          const rawGroups = response?.ok && Array.isArray(response.value?.groups) ? response.value.groups : []
+          groups = rawGroups
+            .filter(group => group && typeof group.id === 'string' && Array.isArray(group.models) && group.models.length > 0)
+            .map(group => ({
+              id: group.id,
+              name: typeof group.name === 'string' && group.name !== '' ? group.name : group.id,
+              models: group.models
+                .filter(model => model && typeof model.id === 'string' && model.id !== '')
+                .map(model => ({
+                  id: model.id,
+                  name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id
+                }))
+            }))
+        } catch {
+          // Keep last known catalog snapshot on transient read failure.
+        } finally {
+          loading = false
+          notify()
+        }
+        return groups
+      }
+
+      const attach = (remote, modelsApi) => {
+        remoteModels = modelsApi
+        void refresh()
+        if (typeof remote?.$on !== 'function') return undefined
+        const offs = [
+          remote.$on('llm/adapters-updated', () => { void refresh() }),
+          remote.$on('llm/models-updated', () => { void refresh() }),
+          remote.$on('settings/document-updated', () => { void refresh() })
+        ]
+        return () => {
+          for (const off of offs) {
+            if (typeof off === 'function') off()
+          }
+          if (remoteModels === modelsApi) remoteModels = null
+        }
+      }
+
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['remote', 'remote.models'], (scope) => {
+          const modelsApi = typeof scope.get === 'function' ? scope.get('remote.models') : scope['remote.models'] ?? scope.remote?.models
+          scope.effect(() => attach(scope.remote, modelsApi))
+        })
+      } else {
+        const remote = typeof ctx.get === 'function' ? ctx.get('remote') : ctx.remote
+        const modelsApi = typeof ctx.get === 'function' ? ctx.get('remote.models') : remote?.models
+        if (modelsApi) attach(remote, modelsApi)
+      }
+
+      return {
+        getSnapshot: () => ({ groups, loading }),
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        load: refresh,
+        dispose: () => {
+          disposed = true
+          listeners.clear()
+        }
+      }
+    }
+
+    function RendCoreCompactionSection({ t, catalogService }) {
+      const bridge = window.dshDesktop?.rendcoreCompaction
+      const [catalogState, setCatalogState] = React.useState(() => catalogService.getSnapshot())
+      const [selected, setSelected] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [status, setStatus] = React.useState(null)
+      const mounted = React.useRef(true)
+      const timer = React.useRef(null)
+
+      React.useEffect(() => {
+        mounted.current = true
+        const unsubscribe = catalogService.subscribe(next => {
+          if (mounted.current) setCatalogState(next)
+        })
+        if (typeof bridge?.read === 'function') {
+          void bridge.read().then(snapshot => {
+            if (mounted.current) setSelected(snapshot?.target ?? null)
+          }).catch(() => {})
+        }
+        void catalogService.load()
+        return () => {
+          mounted.current = false
+          unsubscribe()
+          if (timer.current !== null) clearTimeout(timer.current)
+        }
+      }, [catalogService])
+
+      if (!bridge) return null
+
+      const showStatus = (next) => {
+        if (timer.current !== null) clearTimeout(timer.current)
+        setStatus(next)
+        if (next && next.kind === 'ok') {
+          timer.current = setTimeout(() => {
+            timer.current = null
+            if (mounted.current) setStatus(null)
+          }, 3500)
+        }
+      }
+
+      const save = async (nextTarget) => {
+        if (busy) return
+        setBusy(true)
+        setStatus(null)
+        try {
+          const saved = await bridge.save(nextTarget)
+          if (!mounted.current) return
+          const target = saved?.target ?? null
+          setSelected(target)
+          showStatus({
+            kind: 'ok',
+            text: target
+              ? t('savedFixed', { model: `${target.provider} / ${target.model}` })
+              : t('savedFollow')
+          })
+        } catch {
+          if (mounted.current) showStatus({ kind: 'err', text: t('error') })
+        } finally {
+          if (mounted.current) setBusy(false)
+        }
+      }
+
+      const encoded = encodeCompactionTarget(selected)
+      const inCatalog = selected === null || catalogState.groups.some(group =>
+        group.id === selected.provider && group.models.some(model => model.id === selected.model)
+      )
+      const h = React.createElement
+      return h('section', {
+        className: 'dshDesktopCompactionCard',
+        'data-rendcore-compaction-card': 'true',
+        'aria-label': t('title')
+      },
+        h('div', { className: 'dshDesktopCompactionHead' },
+          h('div', { className: 'dshDesktopCompactionTitle' }, t('title')),
+          selected !== null && h('button', {
+            type: 'button',
+            className: 'dshDesktopCompactionReset',
+            disabled: busy,
+            onClick: () => { void save(null) }
+          }, t('reset'))
+        ),
+        h('p', { className: 'dshDesktopCompactionHint' }, t('hint')),
+        h('div', { className: 'dshDesktopCompactionRow' },
+          h('label', { className: 'dshDesktopCompactionLabel' }, t('label')),
+          h('select', {
+            className: 'dshDesktopCompactionSelect',
+            'data-rendcore-compaction-select': 'true',
+            'aria-label': t('label'),
+            value: encoded,
+            disabled: busy,
+            onChange: event => { void save(decodeCompactionTarget(event.target.value)) }
+          },
+            h('option', { value: '' }, t('followCurrent')),
+            !inCatalog && selected && h('option', {
+              key: `missing:${encoded}`,
+              value: encoded
+            }, t('unavailable', { provider: selected.provider, model: selected.model })),
+            ...catalogState.groups.map(group =>
+              h('optgroup', { key: group.id, label: group.name },
+                ...group.models.map(model => {
+                  const value = encodeCompactionTarget({ provider: group.id, model: model.id })
+                  return h('option', { key: value, value }, model.name === model.id ? model.id : `${model.name} (${model.id})`)
+                })
+              )
+            )
+          )
+        ),
+        catalogState.loading && catalogState.groups.length === 0 && h('p', { className: 'dshDesktopCompactionMeta' }, t('loading')),
+        status && h('p', {
+          className: 'dshDesktopCompactionStatus',
+          'data-kind': status.kind,
+          role: status.kind === 'err' ? 'alert' : 'status'
+        }, status.text)
+      )
+    }
+
     function RendCoreUpstreamsEntry({ t, onPreferenceSaved }) {
       const bridge = window.dshDesktop?.rendcoreUpstreams
       const [open, setOpen] = React.useState(false)
@@ -1230,6 +1472,19 @@ window.__ModuleLoader__.load({
           })
         }, RendCoreUpstreamsEntry))
       }
+      if (typeof window.dshDesktop?.rendcoreCompaction?.read === 'function') {
+        ctx.effect(() => ctx.locale.register(COMPACTION_NS, compactionMessages))
+        const compactionText = ctx.locale.bind(COMPACTION_NS)
+        const compactionCatalog = createCompactionCatalogService(ctx)
+        ctx.effect(() => () => { compactionCatalog.dispose() })
+        ctx.slots.inject('settings.models.footer', () => ctx.slots.register({
+          name: 'settings.models.footer',
+          id: 'rendcore-compaction-model',
+          order: 20,
+          locale: COMPACTION_NS,
+          inject: () => ({ t: compactionText, catalogService: compactionCatalog })
+        }, RendCoreCompactionSection))
+      }
 
       ctx.effect(() => {
         const id = 'dsh-desktop-preset-toolbar-style'
@@ -1426,6 +1681,60 @@ window.__ModuleLoader__.load({
             box-shadow:var(--dsw-elevation-prominent,0 4px 12px rgba(0,0,0,.28));
           }
           .dshDesktopScreenshotStatus[data-kind="err"] { color:#f04438; }
+          .dshDesktopCompactionCard {
+            margin-top:16px; padding:16px 18px; border-radius:14px;
+            border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));
+            background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-module-platform,transparent));
+            display:flex; flex-direction:column; gap:10px;
+          }
+          .dshDesktopCompactionHead {
+            display:flex; align-items:center; justify-content:space-between; gap:12px;
+          }
+          .dshDesktopCompactionTitle {
+            font-size:14px; font-weight:600; line-height:20px;
+            color:var(--dsw-alias-label-primary);
+          }
+          .dshDesktopCompactionHint {
+            margin:0; font-size:12.5px; line-height:18px;
+            color:var(--dsw-alias-label-secondary);
+          }
+          .dshDesktopCompactionRow {
+            display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px;
+          }
+          .dshDesktopCompactionLabel {
+            font-size:13px; line-height:20px; flex:none;
+            color:var(--dsw-alias-label-primary);
+          }
+          .dshDesktopCompactionSelect {
+            box-sizing:border-box; flex:1 1 260px; max-width:440px; min-width:200px; height:34px;
+            padding:0 10px; border-radius:10px;
+            border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));
+            background:var(--dsw-alias-bg-base,var(--dsw-alias-bg-layer-2));
+            color:var(--dsw-alias-label-primary);
+            font:inherit; font-size:13px; line-height:20px; cursor:pointer;
+          }
+          .dshDesktopCompactionSelect:focus-visible {
+            outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:1px;
+          }
+          .dshDesktopCompactionSelect:disabled { opacity:.6; cursor:wait; }
+          .dshDesktopCompactionReset {
+            box-sizing:border-box; appearance:none; -webkit-appearance:none;
+            height:26px; padding:0 10px; border-radius:8px;
+            border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24));
+            background:transparent; color:var(--dsw-alias-label-secondary);
+            font:inherit; font-size:12px; line-height:18px; cursor:pointer;
+          }
+          .dshDesktopCompactionReset:hover:not(:disabled) {
+            background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));
+            color:var(--dsw-alias-label-primary);
+          }
+          .dshDesktopCompactionReset:disabled { opacity:.5; cursor:wait; }
+          .dshDesktopCompactionMeta,
+          .dshDesktopCompactionStatus {
+            margin:0; font-size:12px; line-height:16px;
+            color:var(--dsw-alias-label-secondary);
+          }
+          .dshDesktopCompactionStatus[data-kind="err"] { color:#f04438; }
           /* Light tooltips follow the page surface. :not() beats the theme's light
              body rule without depending on stylesheet order, and does not match the
              dark attribute. The bubble has no edge of its own, so a white fill needs

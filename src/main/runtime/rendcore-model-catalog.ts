@@ -296,18 +296,11 @@ function replaceCatalog(source: string, models: RendCoreModel[]): string {
       `            reasoningEfforts: ${model.reasoningEfforts === false ? 'false' : JSON.stringify(model.reasoningEfforts)}`
     ])
   ].join('\n')).join('\n')
-  const summaryModel = [...models].sort((a, b) =>
-    (b.contextWindow ?? 0) - (a.contextWindow ?? 0) || (b.maxTokens ?? 0) - (a.maxTokens ?? 0)
-  )[0]?.id ?? SAFE_DEFAULT_MODEL
   const defaultModel = models.some((model) => model.id === SAFE_DEFAULT_MODEL)
     ? SAFE_DEFAULT_MODEL
     : (models[0]?.id ?? SAFE_DEFAULT_MODEL)
   return source
     .replace(modelMarker, `$1${rows}`)
-    .replace(
-      /(summarizationProvider:\s*rendcore\r?\n\s+summarizationModel:\s*)[^\r\n]+/,
-      `$1${summaryModel}`
-    )
     .replace(
       /(id:\s*agent-default-model\r?\n[\s\S]*?provider:\s*rendcore\r?\n\s+model:\s*)[^\r\n]+/,
       `$1${defaultModel}`

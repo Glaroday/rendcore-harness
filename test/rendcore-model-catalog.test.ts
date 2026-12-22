@@ -425,4 +425,63 @@ describe('RendCore keyed 8600 catalog and capability memory', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it('does not inject or overwrite summarizationModel in the rendered overlay patch', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'rc-catalog-compact-'))
+    const dshHome = join(root, 'harness')
+    await mkdir(dshHome, { recursive: true })
+    const basePatchPath = join(root, 'dsh-desktop.patch.yml')
+    await writeFile(basePatchPath, [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    providers:',
+      '      rendcore:',
+      '        api: openai-completions',
+      '        baseURL: http://127.0.0.1/v1',
+      '        defaultInput: [text]',
+      '        models:',
+      '          - id: "stale"',
+      '            name: "stale"',
+      '            input: ["text"]',
+      '',
+      '- id: compaction-basic',
+      '  config:',
+      '    auto: true',
+      '    thresholdRatio: 0.7',
+      '    retainRatio: 0.12',
+      '    maxTokens: 8192',
+      '',
+      '- id: agent-default-model',
+      '  config:',
+      '    provider: rendcore',
+      '    model: stale',
+      ''
+    ].join('\n'), 'utf8')
+    await writeFile(join(dshHome, '.credentials.yaml'), 'version: 1\nrefs:\n  RENDCORE_API_KEY: cpa_test_key\n', 'utf8')
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (url: string | URL) => {
+      if (String(url).includes('/api/models')) {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', configured: true, capabilities: { context: 1050000, max_output: 65536, input_modalities: ['text', 'image'] } }
+            ]
+          })
+        } as unknown as Response
+      }
+      return { ok: true, json: async () => ({ data: [] }) } as unknown as Response
+    }) as typeof fetch
+    try {
+      const prepared = await prepareRendCoreModelCatalog(basePatchPath, dshHome, () => {}, 'http://127.0.0.1:43210/rendcore-x/v1')
+      const rendered = await readFile(prepared.path, 'utf8')
+      expect(rendered).not.toContain('summarizationModel')
+      expect(rendered).not.toContain('summarizationProvider')
+      expect(rendered).toContain('thresholdRatio: 0.7')
+      expect(rendered).toContain('model: gpt-6.1-sol')
+    } finally {
+      globalThis.fetch = realFetch
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

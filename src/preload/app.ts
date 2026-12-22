@@ -1,5 +1,10 @@
 import { RENDCORE_UPSTREAM_IPC, type RendCoreModelRefreshResult, type RendCoreUpstreamSnapshot } from '../shared/rendcore-upstreams'
 import {
+  RENDCORE_COMPACTION_IPC,
+  type RendCoreCompactionModelTarget,
+  type RendCoreCompactionSnapshot
+} from '../shared/rendcore-compaction'
+import {
   SCREENSHOT_IPC,
   type ScreenshotCaptureOptions,
   type ScreenshotCaptureResult,
@@ -117,6 +122,10 @@ const desktopBridge: {
     probe: () => Promise<RendCoreUpstreamSnapshot>
     save: (preferred: string | null) => Promise<RendCoreUpstreamSnapshot>
   }
+  rendcoreCompaction?: {
+    read: () => Promise<RendCoreCompactionSnapshot>
+    save: (target: RendCoreCompactionModelTarget | null) => Promise<RendCoreCompactionSnapshot>
+  }
   refreshRendCoreModels?: () => Promise<RendCoreModelRefreshResult>
   captureScreenshot?: (options?: ScreenshotCaptureOptions) => Promise<ScreenshotCaptureResult>
   onScreenshotShortcut?: (listener: () => void) => () => void
@@ -197,6 +206,10 @@ if (appDocument && !isSafeModeRenderer(process.argv)) {
     read: () => ipcRenderer.invoke(RENDCORE_UPSTREAM_IPC.read),
     probe: () => ipcRenderer.invoke(RENDCORE_UPSTREAM_IPC.probe),
     save: preferred => ipcRenderer.invoke(RENDCORE_UPSTREAM_IPC.save, preferred)
+  }
+  desktopBridge.rendcoreCompaction = {
+    read: () => ipcRenderer.invoke(RENDCORE_COMPACTION_IPC.read),
+    save: target => ipcRenderer.invoke(RENDCORE_COMPACTION_IPC.save, target)
   }
   desktopBridge.refreshRendCoreModels = () => ipcRenderer.invoke(RENDCORE_UPSTREAM_IPC.refreshModels) as Promise<RendCoreModelRefreshResult>
   desktopBridge.openMobilePairing = () => ipcRenderer.invoke(DESKTOP_IPC.mobileOpen) as Promise<{ ok?: boolean; error?: string } | void>
